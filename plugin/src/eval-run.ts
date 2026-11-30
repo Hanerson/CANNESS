@@ -4,9 +4,9 @@ import { join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { malformedReport, parseReport, stoppedReport, timeoutReport, type EvalReport, type JsonValue } from './report.js'
 import { applyReport, canForceEvaluation, stopReason, type PolicyConfig, type TaskState } from './policy.js'
-import { firstLines, shellQuote, waitForRemoteFile, type RemoteHost } from './remote.js'
+import { firstLines, shellQuote, waitForRemoteFile, type ExecResult, type RemoteHost } from './remote.js'
 import { packageHash, requireFreshBuild } from './package-files.js'
-import { retainCompletedAttempts } from './retention.js'
+import { EVALUATION_LEASE_FILE, retainCompletedAttempts, retentionEnabled } from './retention.js'
 
 /** Where `runner.py` sits relative to the built module (`lib/eval-run.js`). */
 const RUNNER_FROM_LIB = '../../remote/runner.py'
@@ -64,11 +64,16 @@ export function runnerCommand(input: {
   deviceLock?: string
   compileOnly?: boolean
   accuracyOnly?: boolean
+  attemptLease?: 'formal' | 'probe'
 }): string {
   const budgetSec = Math.max(1, Math.round(input.timeoutSec))
   // Give the runner time to terminate its subprocess and publish its report.
   const timeout = `if command -v timeout >/dev/null 2>&1; then TIMEOUT="timeout --kill-after=10s ${budgetSec + 10}s"; else TIMEOUT=""; fi; `
-  return `${findPython}${timeout}$TIMEOUT "$PY" ${shellQuote(input.runnerPath)}`
+  // Keep the directory lock across both the runner and its outer timeout.
+  const lease = input.attemptLease ? 'if [ -d /proc/self/fd ] && command -v flock >/dev/null 2>&1; then '
+    + `exec 9<${shellQuote(input.inbox)} || exit 1; flock -n 9 || exit 1; `
+    + `(set -C; printf '%s\\n' ${shellQuote(input.attemptLease)} > /proc/self/fd/9/${EVALUATION_LEASE_FILE}) || exit 1; fi; ` : ''
+  return `${findPython}${timeout}${lease}$TIMEOUT "$PY" ${shellQuote(input.runnerPath)}`
     + ` --inbox ${shellQuote(input.inbox)} --outbox ${shellQuote(input.outbox)}`
     + ` --generation ${shellQuote(input.generationId)} --once --budget-sec ${budgetSec}`
     + (input.setEnv ? ` --set-env ${shellQuote(input.setEnv)}` : '')
@@ -109,6 +114,11 @@ function runnerFailedReport(generationId: string, detail: string): EvalReport {
     analysis: null,
     summary: `remote runner failed: ${detail}`,
   }
+}
+
+function completeAttemptReport(raw: Partial<EvalReport> | null, report: EvalReport, generation: string): boolean {
+  return report.generationId === generation && raw?.status === report.status && typeof raw.summary === 'string'
+    && typeof raw.compile?.ok === 'boolean' && typeof raw.correctness?.ok === 'boolean' && raw.performance != null
 }
 
 /**
@@ -153,12 +163,21 @@ export async function runEvaluation(input: RunInput): Promise<{
   const inbox = input.compileOnly ? input.inbox : posix.join(input.inbox, attempt)
   const outbox = input.compileOnly ? input.outbox : posix.join(input.outbox, attempt)
   const resultPath = posix.join(outbox, generation, 'results.json')
-  let complete = false
+  const managed = !input.compileOnly && retentionEnabled(input.retainAttempts)
+  let started: ExecResult | undefined
+  let verifiedReport = false
+  let keepPackage = false
+  let summary = ''
+  const recordForRetention = (report: EvalReport, verified: boolean) => {
+    verifiedReport = verified
+    keepPackage = verified && report.status === 'pass' && !diagnostic
+    summary = report.summary
+  }
 
   await input.files.uploadDir(input.localPackageDir, posix.join(inbox, generation))
   try {
     await input.files.put(runnerScriptFile(), runnerPath)
-    const started = await input.files.exec(runnerCommand({
+    started = await input.files.exec(runnerCommand({
       runnerPath,
       inbox,
       outbox,
@@ -169,6 +188,7 @@ export async function runEvaluation(input: RunInput): Promise<{
       deviceLock: input.deviceLock,
       compileOnly: input.compileOnly,
       accuracyOnly: input.accuracyOnly,
+      attemptLease: managed ? (input.accuracyOnly ? 'probe' : 'formal') : undefined,
     }))
     if (started.code === 124) {
       try {
@@ -176,9 +196,8 @@ export async function runEvaluation(input: RunInput): Promise<{
         if (written !== null) {
           const raw = JSON.parse(Buffer.from(written).toString('utf8'))
           const report = parseReport(raw)
-          if (report.generationId === generation && raw.status === report.status && typeof raw.summary === 'string'
-            && typeof raw.compile?.ok === 'boolean' && typeof raw.correctness?.ok === 'boolean' && raw.performance != null) {
-            complete = true
+          if (completeAttemptReport(raw, report, generation)) {
+            recordForRetention(report, true)
             return { report, state: fold(report), resultWritten: true, resultsPath: resultPath }
           }
         }
@@ -186,12 +205,14 @@ export async function runEvaluation(input: RunInput): Promise<{
         // A missing, unreadable or incomplete report leaves the timeout authoritative.
       }
       const report = timeoutReport(input.generationId, Math.round(input.timeoutMs / 1000))
+      recordForRetention(report, false)
       return { report, state: fold(report), resultWritten: false }
     }
     const early = await input.files.readFile(resultPath)
     if (early === null && started.code !== 0) {
       const detail = firstLines(started.stderr, 20) || firstLines(started.stdout, 20) || `exit ${started.code}`
       const report = runnerFailedReport(input.generationId, detail)
+      recordForRetention(report, false)
       return { report, state: fold(report), resultWritten: false }
     }
     const body = early ?? await waitForRemoteFile(input.files, resultPath, {
@@ -200,20 +221,28 @@ export async function runEvaluation(input: RunInput): Promise<{
       now: input.now,
       sleep: input.sleep,
     })
-    const report = parseReport(JSON.parse(Buffer.from(body).toString('utf8')))
-    complete = report.generationId === generation
+    const raw = JSON.parse(Buffer.from(body).toString('utf8'))
+    const report = parseReport(raw)
+    recordForRetention(report, completeAttemptReport(raw, report, generation))
     return { report, state: fold(report), resultWritten: true, resultsPath: resultPath }
   } catch (error) {
     const report = error instanceof Error && error.message === 'timeout'
       ? timeoutReport(input.generationId, Math.round(input.timeoutMs / 1000))
       : malformedReport(input.generationId, error instanceof Error ? error.message : 'unknown')
+    recordForRetention(report, false)
     return { report, state: fold(report), resultWritten: false }
   } finally {
     // Best-effort: a stale temp script is harmless, a failed cleanup is not a
     // reason to lose the report above.
     await input.files.removeFile(runnerPath).catch(() => {})
-    if (complete && !diagnostic) await retainCompletedAttempts(input.files, 'eval', {
-      inbox: input.inbox, outbox: input.outbox, generation, current: `attempt-${token}`,
-    }, input.retainAttempts)
+    if (managed) {
+      const discardCurrent = started !== undefined && started.exitConfirmed !== false && !keepPackage
+      const diagnostics = discardCurrent
+        ? (verifiedReport ? started?.stderr : [started?.stderr, started?.stdout].filter(Boolean).join('\n') || summary)
+        : undefined
+      await retainCompletedAttempts(input.files, 'eval', {
+        inbox: input.inbox, outbox: input.outbox, generation, current: `attempt-${token}`, discardCurrent, diagnostics,
+      }, input.retainAttempts)
+    }
   }
 }

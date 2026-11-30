@@ -1,0 +1,18 @@
+{
+  "endpoint": "127.0.0.1:20022",
+  "topology": "forwarded",
+  "hostKeyPolicy": "pinned",
+  "hostFingerprint": "SHA256:4he00lZY1ZyMKIEYRZ2c10HZAWLcl6fpHbh9skRBtuo",
+  "ssh": "connected",
+  "cann": {
+    "runtime": "container",
+    "ready": true,
+    "cannVersion": "9.2.1",
+    "compilerVersion": "2026-10-23T10:55:39+08:00 clang version 15.0.5 (clang-5c68a1cb1231 flang-5c68a1cb1231)",
+    "toolkitHome": "/usr/local/Ascend/cann-9.2.1",
+    "socVersionEnv": null,
+    "setEnv": "/usr/local/Ascend/cann-9.2.1/set_env.sh",
+    "detectedSoc": "Ascend910B2",
+    "issues": []
+  }
+}

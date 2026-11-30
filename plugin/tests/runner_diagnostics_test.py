@@ -34,9 +34,33 @@ class Diagnostics(unittest.TestCase):
     def test_failed_profiler_rejects_even_usable_csv(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch.object(r,'run_command',return_value=subprocess.CompletedProcess([],3,'','failed')), patch.object(r,'profile_from_csv',return_value=({'op':{'taskDurationUs':1}},'')):
-                profile,error,_=r.profile_executable(Path('exe'),Path(directory),self.args(),'','op',20)
+                profile,error,_,kind=r.profile_executable(Path('exe'),Path(directory),self.args(),'','op',20)
             self.assertIsNone(profile)
             self.assertIn('exited 3',error)
+            self.assertIsNone(kind)
+
+    def test_profiler_failure_kind_reserves_infrastructure_for_tooling(self):
+        cases = [
+            (127, 'msprof: not found', None, 'infrastructure'),
+            (1, 'failed to initialize profiler', 'msprof', 'infrastructure'),
+            (127, 'application exited with code 127', 'msprof', None),
+            (1, 'CANNESS_ERROR no visible NPU devices', 'msprof', 'device_unavailable'),
+            (1, 'CANNESS_ERROR vector core exception', 'msprof', None),
+            (0, 'application exited with code 1', 'msprof', None),
+            (0, '', 'msprof', 'infrastructure'),
+        ]
+        for returncode, output, executable, expected in cases:
+            with self.subTest(returncode=returncode, output=output), tempfile.TemporaryDirectory() as directory:
+                args = self.args(environment_facts={'msprof': executable})
+                with patch.object(r, 'run_command', return_value=subprocess.CompletedProcess([], returncode, '', output)):
+                    profile, error, _, kind = r.profile_executable(Path('exe'), Path(directory), args, '', 'op', 20)
+                self.assertIsNone(profile)
+                self.assertTrue(error)
+                self.assertEqual(kind, expected)
+
+    def test_package_params_cannot_supply_runner_failure_kind(self):
+        params = r.run_params({'params': {'failureKind': 'infrastructure'}}, {})
+        self.assertNotIn('failureKind', params)
 
     def test_version_uses_selected_shell_environment(self):
         with patch.object(r, 'run_command', return_value=subprocess.CompletedProcess([], 0, 'Selected compiler 9', '')) as command:
@@ -131,10 +155,12 @@ class Diagnostics(unittest.TestCase):
             (p / 'op_summary.csv').write_text(
                 'Op Name,Op Type,Task Duration(us)\n'
                 'canness_kernel,AI_CORE,5\nApplyRotaryPosEmb,AI_CORE,7\n'
+                'canness_kernel_default,AI_CORE,17\ncanness_kernel_bfloat16,AI_CORE,19\n'
+                'AI_CORE,canness_kernel_int64,20\ncanness_kernel_float32_setup,AI_CORE,200\n'
                 'canness_kernel_setup,AI_CORE,70\nApplyRotaryPosEmbInit,AI_CORE,90\n')
             profile, error = r.profile_from_csv(p, 'ApplyRotaryPosEmb')
             self.assertEqual(error, '')
-            self.assertEqual(profile['op']['taskDurationUs'], 6)
+            self.assertEqual(profile['op']['taskDurationUs'], 13.6)
 
     def test_profile_rejects_unrelated_summary_and_statistic_rows(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -258,7 +284,7 @@ class Diagnostics(unittest.TestCase):
             profile, error = r.profile_from_csv(package, 'op')
             with patch.object(r, 'run_command', side_effect=command), \
                     patch.object(r, 'inspect_environment', return_value={'toolchain': 't'}), \
-                    patch.object(r, 'profile_executable', return_value=(profile, error, '')) as profiler:
+                    patch.object(r, 'profile_executable', return_value=(profile, error, '', None)) as profiler:
                 report = r.evaluate(package, 'g', self.args(accuracy_only=accuracy_only))
                 if accuracy_only:
                     profiler.assert_not_called()
@@ -281,11 +307,14 @@ class Diagnostics(unittest.TestCase):
                 ('missing-executable', 'compile_fail', 'build.sh reported a missing executable'),
                 ('missing-result', 'error', 'run_once.sh did not print a CANNESS_RESULT line'),
                 ('malformed-manifest', 'error', 'malformed manifest.json'),
+                ('malformed-config', 'error', 'malformed config.json'),
                 ('run-timeout', 'timeout', 'run_once.sh timed out')]:
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
                 package = Path(directory)
                 manifest = '{' if scenario == 'malformed-manifest' else '{"generationId":"g"}'
                 (package / 'manifest.json').write_text(manifest)
+                if scenario == 'malformed-config':
+                    (package / 'config.json').write_text('[]')
                 for name in ('build.sh', 'run_once.sh', 'exe'):
                     (package / name).touch()
 
@@ -301,6 +330,8 @@ class Diagnostics(unittest.TestCase):
                     report = r.evaluate(package, 'g', self.args())
                 self.assertEqual(report['status'], expected_status)
                 self.assertIn(summary, report['summary'])
+                expected_kind = 'infrastructure' if scenario.startswith('malformed-') else None
+                self.assertEqual(report['runRecord']['params'].get('failureKind'), expected_kind)
 
     def test_total_budget_caps_self_check_and_build_and_prevents_accuracy_after_expiry(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -114,7 +114,10 @@ function layerProvenance(workspace: string, generationId: string, root: string) 
   const previous = readdirSync(operators, { withFileTypes: true })
     .filter(entry => entry.isDirectory() && /^gen-[a-f0-9]{8}$/i.test(entry.name) && entry.name !== generationId)
     .map(entry => entry.name).sort()
-  const present = (Object.keys(LAYER_FILES) as LayerName[]).filter(layer => existsSync(join(root, LAYER_FILES[layer])))
+  const present = (Object.keys(LAYER_FILES) as LayerName[]).filter(layer => {
+    const stats = statSync(join(root, LAYER_FILES[layer]), { throwIfNoEntry: false })
+    return stats?.isFile() && (layer === 'kernel' || stats.size > 0)
+  })
   return Object.fromEntries(present.map(layer => {
     const file = LAYER_FILES[layer]
     const body = readFileSync(join(root, file))
@@ -135,8 +138,9 @@ function layerProvenance(workspace: string, generationId: string, root: string) 
   }))
 }
 
-function manifestLayers(files: string[]) {
-  const layers = Object.values(LAYER_FILES).filter(name => files.includes(name))
+function manifestLayers(files: string[], root: string) {
+  const layers = Object.values(LAYER_FILES).filter(name => files.includes(name)
+    && (name === LAYER_FILES.kernel || statSync(join(root, name)).size > 0))
   return {
     layers,
     compiledLayers: layers.filter(name => name === LAYER_FILES.kernel),
@@ -626,7 +630,7 @@ export function buildTestPackage(workspace: string, generationId: string, spec: 
     buildContract: 'v1',
     buildScript: { defaultSha256: sha256(rendered['build.sh']!) },
     contract,
-    ...manifestLayers(files),
+    ...manifestLayers(files, dest),
     provenance,
     files,
   }
@@ -741,7 +745,7 @@ export function repairPackage(workspace: string, generationId: string, repair: P
     // package was assembled. Keep the declared/similarity history but point the
     // digest at the bytes actually shipped, so exported provenance.json layers
     // and files agree.
-    const layerFiles = manifestLayers(files)
+    const layerFiles = manifestLayers(files, staging)
     const existing = manifest.provenance
     const provenance = existing !== null && typeof existing === 'object' && !Array.isArray(existing)
       ? existing as Record<string, unknown> : {}

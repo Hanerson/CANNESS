@@ -88,6 +88,39 @@ test('retention uses the formal attempt scope after a completed report', async (
     timeoutMs: 1000, intervalMs: 10, state: emptyState(), config, token: () => token, retainAttempts: 8,
   })
   expect(remote.execCalls.at(-1)).toContain(` - eval --inbox '/in' --outbox '/out' --generation '${generationId}' --current 'attempt-${token}' --keep 8`)
+  expect(remote.execCalls[0]).toContain('flock -n 9')
+})
+
+test.each([2, 124])('a reportless runner exit %s retains a diagnostic before removing the attempt package', async code => {
+  const remote = new MemoryRemote()
+  const token = '01111111-2222-4333-8444-555555555555'
+  remote.execHandler = command => command.includes('--once')
+    ? { code, stdout: '', stderr: 'build diagnostic' }
+    : { code: 0, stdout: '', stderr: '' }
+  const outcome = await runEvaluation({
+    files: remote, localPackageDir: pack(), generationId: 'gen-0123abcd', inbox: '/in', outbox: '/out',
+    timeoutMs: 1000, intervalMs: 10, state: emptyState(), config, token: () => token, retainAttempts: 8,
+  })
+  expect(outcome.resultWritten).toBe(false)
+  expect(remote.execCalls.at(-1)).toContain('--discard-current')
+  expect(remote.execCalls.at(-1)).toContain(Buffer.from('build diagnostic').toString('base64'))
+})
+
+test.each(['error', 'no exit status'])('an uncertain transport failure (%s) leaves the current package for later expiration', async failure => {
+  const remote = new MemoryRemote()
+  remote.execHandler = command => {
+    if (command.includes('--once')) {
+      if (failure === 'error') throw new Error('connection lost')
+      return { code: 1, stdout: '', stderr: 'connection lost', exitConfirmed: false }
+    }
+    return { code: 0, stdout: '', stderr: '' }
+  }
+  await runEvaluation({
+    files: remote, localPackageDir: pack(), generationId: 'gen-0123abcd', inbox: '/in', outbox: '/out',
+    timeoutMs: 1000, intervalMs: 10, state: emptyState(), config, retainAttempts: 8,
+  })
+  expect(remote.execCalls.at(-1)).toContain(' - eval --inbox')
+  expect(remote.execCalls.at(-1)).not.toContain('--discard-current')
 })
 
 test('runEvaluation accepts a package repaired after build_test_package (CAN-103)', async () => {

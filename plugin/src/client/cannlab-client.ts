@@ -10,12 +10,25 @@
 import type {
   CannlabEvent, CannlabFrame, CannlabResult, CannlabStatus, ProbeOutcome,
 } from '../cannlab/types.js'
+import type { PendingTargetReview } from '../target-review.js'
 
 /** Paths, mirrored from the Host half. */
 const PROBE_ROUTE = 'canness/probe'
 const CONNECT_ROUTE = 'canness/cannlab/connect'
 const STATUS_ROUTE = 'canness/cannlab/status'
 const DISCONNECT_ROUTE = 'canness/cannlab/disconnect'
+const TARGET_REVIEW_ROUTE = 'canness/target-review'
+
+/** Read the pending comparison for the endpoint the settings section has saved. */
+export async function readTargetReview(endpoint: string): Promise<PendingTargetReview | null> {
+  const response = await fetch(TARGET_REVIEW_ROUTE, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ endpoint }),
+  })
+  if (!response.ok) throw new Error(`HTTP ${String(response.status)}`)
+  return await response.json() as PendingTargetReview | null
+}
 
 /** Keep a failure sentence short enough for a status line. */
 function clip(text: string): string {

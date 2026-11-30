@@ -110,10 +110,13 @@ test.skipIf(python === null)('preflight sources the selected environment and rep
   const root = mkdtempSync(join(tmpdir(), 'canness-preflight-'))
   const choose = join(root, 'set_env.sh')
   const home = root.replaceAll('\\', '/')
+  const bashHome = home.replace(/^([A-Za-z]):\//u, (_, drive: string) => `/${drive.toLowerCase()}/`)
   writeFileSync(join(root, 'version.cfg'), 'version=9.0.0\n')
+  writeFileSync(join(root, 'bisheng-fixture.sh'), '#!/bin/sh\nprintf "BiSheng fixture 9.0.0\\n"\n', { mode: 0o755 })
   writeFileSync(choose, [
     `export ASCEND_TOOLKIT_HOME="${home}"`,
-    'export CANNESS_BISHENG=printf',
+    `export PATH="${bashHome}:$PATH"`,
+    'export CANNESS_BISHENG=bisheng-fixture.sh',
     'export SOC_VERSION=ascend910b1',
     '',
   ].join('\n'))
@@ -122,8 +125,8 @@ test.skipIf(python === null)('preflight sources the selected environment and rep
   ], { encoding: 'utf8' })
   expect(done.status, done.stderr).toBe(0)
   expect(JSON.parse(done.stdout), done.stdout).toMatchObject({
-    ready: true, toolchain: 'CANN 9.0.0', setEnv: choose, compiler: 'printf', msprof: 'true',
-    cannVersion: '9.0.0', toolkitHome: home, compilerVersion: null, socVersionEnv: 'ascend910b1',
+    ready: true, toolchain: 'CANN 9.0.0', setEnv: choose, compiler: `${bashHome}/bisheng-fixture.sh`, msprof: 'true',
+    cannVersion: '9.0.0', toolkitHome: home, compilerVersion: 'BiSheng fixture 9.0.0', socVersionEnv: 'ascend910b1',
   })
 }, 20_000)
 
@@ -167,6 +170,35 @@ test.skipIf(python === null)('a missing msprof CSV is an error, never a pass', (
   expect(report.performance.kernelTimeUs).toBeNull()
   expect(report.analysis).toBeNull()
   expect(report.summary).toContain('no CSV')
+  expect(report.runRecord.params.failureKind).toBe('infrastructure')
+})
+
+test.skipIf(python === null)('a missing profiler and a failing profiled application have distinct failure kinds', () => {
+  const missing = packageAt()
+  expect(runRunner(missing.root, missing.inbox, missing.outbox, join(missing.root, 'missing-msprof')).status).toBe(0)
+  expect(results(missing.outbox).runRecord.params.failureKind).toBe('infrastructure')
+
+  const failed = packageAt()
+  const profiler = fakeMsprof(failed.root, null)
+  writeFileSync(profiler, '#!/usr/bin/env bash\necho "CANNESS_ERROR aclrtSynchronizeDevice (code 507035)" >&2\nexit 1\n')
+  expect(runRunner(failed.root, failed.inbox, failed.outbox, profiler).status).toBe(0)
+  const report = results(failed.outbox)
+  expect(report.status).toBe('error')
+  expect(report.runRecord.params.failureKind).toBeUndefined()
+})
+
+test.skipIf(python === null)('profile rows accept exact exported variant symbols', () => {
+  const { root, inbox, outbox } = packageAt()
+  const csv = [
+    'Op Name,Op Type,Task Duration(us)',
+    'canness_kernel_default,AI_CORE,20',
+    'canness_kernel_bfloat16,AI_CORE,40',
+    'canness_kernel_int64,AI_CORE,30',
+    'canness_kernel_float16_setup,AI_CORE,1000',
+    'canness_kernel_unknown,AI_CORE,1000',
+  ].join('\n')
+  expect(runRunner(root, inbox, outbox, fakeMsprof(root, csv)).status).toBe(0)
+  expect(results(outbox).performance.kernelTimeUs).toBe(30)
 })
 
 test.skipIf(python === null)('nonfinite and nonpositive profile durations cannot pass', () => {

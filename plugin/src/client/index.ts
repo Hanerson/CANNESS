@@ -18,7 +18,7 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import { EvalCard } from './EvalCard.tsx'
 import { EvalCardController, EVAL_NS } from './eval-card-controller.ts'
 import { en, zh, type CannessSettingsLocaleKey } from './locales.ts'
-import { connectCannlab, disconnect, probeViaHost, readStatus } from './cannlab-client.ts'
+import { connectCannlab, disconnect, probeViaHost, readStatus, readTargetReview } from './cannlab-client.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
@@ -46,6 +46,7 @@ export function apply(ctx: ClientContext): void {
       status: () => readStatus(),
       disconnect: () => disconnect(),
     },
+    readTargetReview,
   )
   ctx.effect(() => () => { card.dispose() }, 'canness-client: form subscription')
   // The Host holds the tunnel and the stored GitCode session, so the panel's

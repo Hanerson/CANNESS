@@ -240,6 +240,19 @@ test('config.json derives maxAbsErr from the tensor dtype', () => {
   expect(maxAbsErrForDtype('mystery')).toBe(1e-3)
 })
 
+test('empty optional layer placeholders are excluded from manifest layer metadata', () => {
+  const { workspace, opDir } = packageFor()
+  writeFileSync(join(opDir, LAYER_FILES.host), '')
+  const pkg = buildTestPackage(workspace, 'gen-01234567', specFor('float16'))
+  let manifest = JSON.parse(readFileSync(join(pkg, 'manifest.json'), 'utf8'))
+  expect(manifest.layers).not.toContain(LAYER_FILES.host)
+  expect(manifest.provenance[LAYER_FILES.host]).toBeUndefined()
+  repairPackage(workspace, 'gen-01234567', { write: [{ path: LAYER_FILES.api, content: '' }] })
+  manifest = JSON.parse(readFileSync(join(pkg, 'manifest.json'), 'utf8'))
+  expect(manifest.documentedOnlyLayers).toEqual([LAYER_FILES.plugin])
+  expect(manifest.provenance[LAYER_FILES.api]).toBeUndefined()
+})
+
 test('the generated driver gets output-specific tolerances and samples only on configured inputs', () => {
   const base = specFor('float16')
   const spec = parseSpec({

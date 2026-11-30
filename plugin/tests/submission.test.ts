@@ -1,7 +1,7 @@
 ﻿import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from 'vitest'
 import { buildTestPackage, repairPackage, writeOperator } from '../src/package-files.ts'
@@ -59,17 +59,23 @@ test('automatic export requires concrete same-shape inputs and outputs', () => {
   expect(automaticExportCompatibility(spec)).toMatchObject({ exportable: false, exportReason: expect.stringMatching(/input.*axis 0.*B/) })
 })
 
-const bash = process.platform === 'win32'
+const bash = process.env.CANNESS_TEST_BASH ?? (process.platform === 'win32'
   ? resolve(spawnSync('git', ['--exec-path'], { encoding: 'utf8' }).stdout?.trim() ?? '', '../../..', 'bin/bash.exe')
-  : 'bash'
-const bashAvailable = spawnSync(bash, ['-c', '[[ ${BASH_VERSINFO[0]} -ge 4 ]]']).status === 0
+  : 'bash')
+const bashEnv = { ...process.env }
+if (process.platform === 'win32') {
+  const bashDir = dirname(bash)
+  const unixBin = existsSync(join(bashDir, 'dirname.exe')) ? bashDir : resolve(bashDir, '../usr/bin')
+  if (existsSync(join(unixBin, 'dirname.exe'))) bashEnv.PATH = [unixBin, bashEnv.PATH].filter(Boolean).join(delimiter)
+}
+const bashAvailable = spawnSync(bash, ['-c', '[[ ${BASH_VERSINFO[0]} -ge 4 ]]'], { env: bashEnv }).status === 0
 
 test.skipIf(!bashAvailable)('the contract build reports the flags passed to bisheng before its executable path', () => {
   const { workspace, generation } = exportFixture({ chip: 'Ascend910B' })
   const pkg = join(workspace, 'packages', generation)
   writeFileSync(join(pkg, 'fake-bisheng'), '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> compiler.log\n', { mode: 0o755 })
   const result = spawnSync(bash, ['build.sh'], {
-    cwd: pkg, encoding: 'utf8', env: { ...process.env, CANNESS_BISHENG: './fake-bisheng' },
+    cwd: pkg, encoding: 'utf8', env: { ...bashEnv, CANNESS_BISHENG: './fake-bisheng' },
   })
   expect(result.status, result.stderr).toBe(0)
   const flags = '-x cce -std=c++17 --cce-soc-version=Ascend910B2 --cce-soc-core-type=VecCore'
@@ -81,6 +87,29 @@ test.skipIf(!bashAvailable)('the contract build reports the flags passed to bish
   expect(stdout.at(-1)).toMatch(/\/canness_run$/)
   const calls = readFileSync(join(pkg, 'compiler.log'), 'utf8').split(/\r?\n/)
   expect(calls.find(call => call.includes('-c op_kernel/kernel.cpp'))).toContain(flags)
+})
+
+test.skipIf(!bashAvailable)('the 950 contract compiles both objects with the dav-3510 dialect', () => {
+  const { workspace, generation } = exportFixture({ chip: 'Ascend950PR_9579' })
+  const pkg = join(workspace, 'packages', generation)
+  writeFileSync(join(pkg, 'fake-bisheng'), [
+    '#!/usr/bin/env bash',
+    'printf "%s\\n" "$*" >> compiler.log',
+    '[[ "$*" != *--cce-* ]] || exit 2',
+    '',
+  ].join('\n'), { mode: 0o755 })
+  const result = spawnSync(bash, ['build.sh'], {
+    cwd: pkg, encoding: 'utf8', env: { ...bashEnv, CANNESS_BISHENG: './fake-bisheng' },
+  })
+  expect(result.status, result.stderr).toBe(0)
+  expect(result.stdout).toContain('CANNESS_BUILD dialect=modern')
+  expect(result.stdout).toContain('CANNESS_BUILD npu_arch=dav-3510')
+  expect(result.stdout).toContain('CANNESS_BUILD flags=-xasc -std=c++17 --npu-arch=dav-3510')
+  expect(result.stdout.trim().split(/\r?\n/).at(-1)).toMatch(/\/canness_run$/)
+  const calls = readFileSync(join(pkg, 'compiler.log'), 'utf8').split(/\r?\n/)
+  for (const source of ['op_kernel/kernel.cpp', 'main.cpp']) {
+    expect(calls.find(call => call.includes(`-c ${source}`))).toContain('-xasc -std=c++17 --npu-arch=dav-3510')
+  }
 })
 
 function runBuild(soc: string, compilerMode: string, mode: 'pinned' | 'portable' = 'pinned') {
@@ -97,7 +126,7 @@ function runBuild(soc: string, compilerMode: string, mode: 'pinned' | 'portable'
   ].join('\n'), { mode: 0o755 })
   const result = spawnSync(bash, ['build.sh', `--soc=${soc}`], {
     cwd: sourceDir, encoding: 'utf8',
-    env: { ...process.env, CANNESS_BISHENG: './fake-bisheng', PYTHON: 'true', FAKE_COMPILER_MODE: compilerMode },
+    env: { ...bashEnv, CANNESS_BISHENG: './fake-bisheng', PYTHON: 'true', FAKE_COMPILER_MODE: compilerMode },
   })
   const logPath = join(sourceDir, 'compiler.log')
   const calls = existsSync(logPath) ? readFileSync(logPath, 'utf8').trim().split('\n') : []
@@ -304,13 +333,13 @@ test.skipIf(!hostCompilerAvailable)('only reuses a successfully uploaded tiling 
   writeFileSync(join(csrc, 'acl', 'acl.h'), '#pragma once\n')
   const fixture = fileURLToPath(new URL('./fixtures/cannbench-tiling-cache.cpp', import.meta.url))
   const binary = join(sourceDir, 'tiling-test.exe')
-  const compiled = spawnSync(hostCompiler, ['-std=c++17', '-pthread', '-I', csrc, fixture, '-o', binary], { encoding: 'utf8' })
+  const compiled = spawnSync(hostCompiler, ['-std=c++17', '-pthread', '-I', csrc, fixture, '-o', binary], { encoding: 'utf8', timeout: 30000 })
   expect(compiled.status, compiled.error?.message ?? compiled.stderr).toBe(0)
   for (const scenario of ['sync-failure', 'copy-failure', 'partial-copy', 'concurrent-uploads']) {
     const checked = spawnSync(binary, [scenario], { encoding: 'utf8', timeout: 5000 })
     expect.soft(checked.status, `${scenario}: ${checked.error?.message ?? checked.stderr}`).toBe(0)
   }
-}, 15000)
+}, 55000)
 
 test('the tiling cache key survives across calls', () => {
   const { workspace, generation, spec } = exportFixture()

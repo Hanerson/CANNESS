@@ -13,10 +13,11 @@ import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import {
   SettingsFormModel, settingsNumberField, settingsTextField,
-  type SettingsFieldState, type SettingsFormActions, type SettingsFormScope, type SettingsFormShell,
+  type SettingsFieldSpec, type SettingsFieldState, type SettingsFormActions, type SettingsFormScope, type SettingsFormShell,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ProbeOutcome, ProbeReason } from '../probe-contract.ts'
 import type { CannlabEvent, CannlabResult, CannlabStatus, CannlabTarget } from '../cannlab/types.ts'
+import type { PendingTargetReview } from '../target-review.js'
 
 /** Profile entry id the card edits; the Host plugin row id in cordis.patch.yml. */
 export const EVAL_NS = 'canness-eval'
@@ -26,6 +27,29 @@ const DEFAULT_PASSWORD_REF = 'CANNNESS_SSH_PASSWORD'
 
 /** Form field the credential control stages under. */
 const PASSWORD_FIELD = 'password'
+
+/** Mirror the remote reader's requirement for a specific absolute POSIX directory. */
+function isReadRoot(value: unknown): value is string {
+  if (typeof value !== 'string' || !value.startsWith('/') || value.includes('\0')) return false
+  let depth = 0
+  for (const part of value.split('/')) {
+    if (part === '..') depth = Math.max(depth - 1, 0)
+    else if (part !== '' && part !== '.') depth += 1
+  }
+  return depth > 0
+}
+
+const readRootsField: SettingsFieldSpec = {
+  field: 'readRoots',
+  format: value => Array.isArray(value) ? JSON.stringify(value) : '',
+  parse: text => {
+    if (text.trim() === '') return { kind: 'clear' }
+    let value: unknown
+    try { value = JSON.parse(text) } catch { return undefined }
+    if (!Array.isArray(value) || !value.every(isReadRoot)) return undefined
+    return { kind: 'set', value }
+  },
+}
 
 /** The canness-eval fields this card edits. */
 export interface EvalSettings {
@@ -41,6 +65,7 @@ export interface EvalSettings {
   passwordEnv?: string
   inbox?: string
   outbox?: string
+  readRoots?: string[]
   timeoutSec?: number
   pollIntervalMs?: number
   maxIterations?: number
@@ -58,6 +83,8 @@ interface CredentialState {
 
 /** Ask the host whether a draft host and port accept a TCP connection. */
 export type ProbeFn = (host: string, port: number) => Promise<ProbeOutcome>
+
+type TargetReviewStatus = 'idle' | 'loading' | 'ready' | 'error'
 
 /** What the reachability button last did. */
 export type ProbeStatus = 'idle' | 'running' | 'ok' | 'error'
@@ -129,11 +156,15 @@ export interface EvalCardState extends SettingsFormShell {
   privateKeyPath: SettingsFieldState
   hostFingerprint: SettingsFieldState
   targetApproval: SettingsFieldState
+  targetReview: PendingTargetReview | null
+  targetReviewStatus: TargetReviewStatus
+  targetReviewAvailable: boolean
   device: SettingsFieldState
   deviceLock: SettingsFieldState
   setEnv: SettingsFieldState
   inbox: SettingsFieldState
   outbox: SettingsFieldState
+  readRoots: SettingsFieldState
   timeoutSec: SettingsFieldState
   pollIntervalMs: SettingsFieldState
   maxIterations: SettingsFieldState
@@ -180,6 +211,8 @@ export interface EvalCardFace extends SettingsFormActions, CannlabActions {
   testConnection: () => void
   /** Hide the save confirmation after it has been shown. */
   dismissSaved: () => void
+  refreshTargetReview: () => void
+  stageTargetReview: () => void
 }
 
 /** Bridges the canness-eval settings form and the credentials domain onto the card. */
@@ -195,6 +228,7 @@ export class EvalCardController {
   private probeSeq = 0
   private showSaved = false
   private savedToken = 0
+  private targetReview: { endpoint: string; status: TargetReviewStatus; value: PendingTargetReview | null } | undefined
   private cannlab: CannlabPanelState = {
     status: 'idle',
     lines: [],
@@ -213,6 +247,7 @@ export class EvalCardController {
    * @param scope - the shared configuration form for the canness-eval entry.
    * @param probe - reachability check the Host answers.
    * @param cannlab - connect-flow calls the Host answers.
+   * @param loadTargetReview - pending target evidence from the Host.
    */
   constructor(
     private readonly ctx: ClientContext,
@@ -223,6 +258,7 @@ export class EvalCardController {
       status: async () => null,
       disconnect: async () => false,
     },
+    private readonly loadTargetReview: (endpoint: string) => Promise<PendingTargetReview | null> = async () => null,
   ) {
     this.form = new SettingsFormModel(scope, [
       settingsTextField('host'),
@@ -236,6 +272,7 @@ export class EvalCardController {
       settingsTextField('setEnv'),
       settingsTextField('inbox'),
       settingsTextField('outbox'),
+      readRootsField,
       settingsNumberField('timeoutSec'),
       settingsNumberField('pollIntervalMs'),
       settingsNumberField('maxIterations'),
@@ -292,6 +329,8 @@ export class EvalCardController {
   }
 
   private projection(): EvalCardState {
+    const endpoint = this.reviewEndpoint()
+    const review = this.targetReview?.endpoint === endpoint ? this.targetReview : undefined
     return {
       ...this.form.shell(),
       host: this.form.field('host'),
@@ -300,11 +339,15 @@ export class EvalCardController {
       privateKeyPath: this.form.field('privateKeyPath'),
       hostFingerprint: this.form.field('hostFingerprint'),
       targetApproval: this.form.field('targetApproval'),
+      targetReview: review?.value ?? null,
+      targetReviewStatus: review?.status ?? 'idle',
+      targetReviewAvailable: endpoint !== undefined,
       device: this.form.field('device'),
       deviceLock: this.form.field('deviceLock'),
       setEnv: this.form.field('setEnv'),
       inbox: this.form.field('inbox'),
       outbox: this.form.field('outbox'),
+      readRoots: this.form.field('readRoots'),
       timeoutSec: this.form.field('timeoutSec'),
       pollIntervalMs: this.form.field('pollIntervalMs'),
       maxIterations: this.form.field('maxIterations'),
@@ -357,6 +400,31 @@ export class EvalCardController {
     return port
   }
 
+  private reviewEndpoint(): string | undefined {
+    const saved = this.scope.getSnapshot().value
+    const host = saved?.host?.trim()
+    const port = this.draftPort()
+    if (!host || host !== this.form.field('host').text.trim() || port === undefined || port !== saved?.port) return undefined
+    return `${saved.host}:${port}`
+  }
+
+  private async refreshTargetReview(): Promise<void> {
+    const endpoint = this.reviewEndpoint()
+    if (endpoint === undefined) return
+    const request = { endpoint, status: 'loading' as const, value: null }
+    this.targetReview = request
+    this.store.set(this.projection())
+    try {
+      const value = await this.loadTargetReview(endpoint)
+      if (this.targetReview !== request) return
+      this.targetReview = { endpoint, status: 'ready', value }
+    } catch {
+      if (this.targetReview !== request) return
+      this.targetReview = { endpoint, status: 'error', value: null }
+    }
+    this.store.set(this.projection())
+  }
+
   /**
    * Build the face the card's slot registration injects.
    * @returns the card's snapshot, its form actions, the auth-mode switch, and the reachability check.
@@ -380,6 +448,12 @@ export class EvalCardController {
         if (!this.showSaved) return
         this.showSaved = false
         this.store.set(this.projection())
+      },
+      refreshTargetReview: () => { void this.refreshTargetReview() },
+      stageTargetReview: () => {
+        const draft = this.projection()
+        if (draft.targetReview === null || !draft.writable || draft.saving) return
+        actions.edit('targetApproval', draft.targetReview.approvalId)
       },
       testConnection: () => {
         if (this.probeStatus === 'running') return
@@ -559,6 +633,7 @@ export class EvalCardController {
     // A panel that closes mid-flow must not leave its stream (or the Host's
     // OAuth listener) waiting on a browser the user already walked away from.
     this.cannlabAbort?.abort()
+    this.targetReview = undefined
     this.unsubscribeScope()
     this.form.dispose()
   }

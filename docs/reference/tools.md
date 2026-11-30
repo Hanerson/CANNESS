@@ -59,6 +59,10 @@ kernel 入口固定为 `extern "C" __global__ __aicore__ void canness_kernel(...
 ## 预检、评测与诊断
 
 - `preflight_evaluation({ remote?, submission_source_dir? })` 检查本地包、指纹和 golden。传入导出目录可读取该提交包选定的目标，`remote: true` 会与探测到的 NPU 架构比较。预检无需编译，也不消耗评测轮数。
+  远端结果含 `endpoint`、`topology`、`hostKeyPolicy` 和配置的 `hostFingerprint`。工具链检查
+  返回 `cann.runtime`（检测到容器标记为 `container`，其余为 `unknown`）、`cannVersion`、
+  `compilerVersion`、`toolkitHome`、`socVersionEnv` 和 `detectedSoc`。
+  对比宿主机的 SSH 端口 22 和容器的本地转发端口 20022 时，先核对 `endpoint`，再核对这些字段。
 - `run_evaluation({ force?, compile_only? })` 上传并评测当前包，返回编译、精度、性能、诊断和路径。相同包已有报告时可能返回 `duplicate: true`。`force: true` 要求重新测量，仍受停止规则约束。`compile_only: true` 只做编译诊断：不消耗评测轮数、不使用精度/性能结果，也不做包哈希门禁（便于在修包前直接试编译）。
 - 评测以 `manifest.packageHash` 为唯一放行依据；`.canness/state.json` 里的 `packageHash` 只是上次评测的缓存，不再参与判定。哈希不符时错误会同时给出 manifest、state 与实际值。
 - `fetch_remote_file({ remotePath, localPath? })` 下载远端诊断文件。`remotePath` 必须为绝对路径，可读取配置的 outbox、工作区已知 generation 的 inbox 及允许的 `readRoots`。`localPath` 相对于工作区，默认 `remote-files/<basename>`。

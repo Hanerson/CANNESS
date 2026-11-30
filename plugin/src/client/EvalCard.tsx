@@ -412,6 +412,46 @@ export function EvalCard(props: EvalCardProps) {
             text => { props.edit('inbox', text) }, () => { props.resetField('inbox') })}
           {valueField('canness-outbox', t('outbox'), t('outboxHint'), state.outbox, disabled, t,
             text => { props.edit('outbox', text) }, () => { props.resetField('outbox') })}
+          {valueField('canness-read-roots', t('readRoots'), t('readRootsHint'), state.readRoots, disabled, t,
+            text => { props.edit('readRoots', text) }, () => { props.resetField('readRoots') })}
+        </Section>
+
+        <Section title={t('targetReviewTitle')}>
+          <div style={S.row}>
+            <Button type="button" size="sm" variant="outline"
+              disabled={!state.targetReviewAvailable || state.targetReviewStatus === 'loading'}
+              onClick={props.refreshTargetReview}
+            >
+              {t('targetReviewRefresh')}
+            </Button>
+            {state.targetReviewStatus === 'loading' ? <span role="status">{t('targetReviewLoading')}</span> : null}
+            {state.targetReviewStatus === 'error' ? <span role="alert">{t('targetReviewFailed')}</span> : null}
+            {state.targetReviewStatus === 'ready' && state.targetReview === null
+              ? <span role="status">{t('targetReviewEmpty')}</span> : null}
+          </div>
+          {state.targetReview === null ? null : (
+            <>
+              <dl style={{ ...T.body, ...S.statusMeta, margin: '10px 0', display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '2px 12px' }}>
+                <dt>{t('targetReviewOperator')}</dt>
+                <dd style={{ margin: 0 }}>{state.targetReview.operator}</dd>
+                <dt>{t('targetReviewDeclared')}</dt>
+                <dd style={{ margin: 0 }}>{state.targetReview.declared === null
+                  ? t('targetReviewUnknown')
+                  : `${state.targetReview.declared.soc} · ${state.targetReview.declared.npuArch}`}</dd>
+                <dt>{t('targetReviewDetected')}</dt>
+                <dd style={{ margin: 0 }}>{state.targetReview.detected === null
+                  ? (state.targetReview.detectedSoc ?? t('targetReviewUnknown'))
+                  : `${state.targetReview.detected.soc} · ${state.targetReview.detected.npuArch}`}</dd>
+              </dl>
+              <Button type="button" size="sm" variant="outline" onClick={props.stageTargetReview}
+                disabled={disabled || state.targetApproval.text === state.targetReview.approvalId}
+              >
+                {t('targetReviewStage')}
+              </Button>
+            </>
+          )}
+          {valueField('canness-target-approval', t('targetApproval'), t('targetApprovalHint'), state.targetApproval, disabled, t,
+            text => { props.edit('targetApproval', text) }, () => { props.resetField('targetApproval') })}
         </Section>
 
         <details style={S.disclosure}>
@@ -419,8 +459,6 @@ export function EvalCard(props: EvalCardProps) {
           <div style={S.disclosureBody}>
             {valueField('canness-host-fingerprint', t('hostFingerprint'), t('hostFingerprintHint'), state.hostFingerprint, disabled, t,
               text => { props.edit('hostFingerprint', text) }, () => { props.resetField('hostFingerprint') })}
-            {valueField('canness-target-approval', t('targetApproval'), t('targetApprovalHint'), state.targetApproval, disabled, t,
-              text => { props.edit('targetApproval', text) }, () => { props.resetField('targetApproval') })}
             {valueField('canness-device', t('device'), t('deviceHint'), state.device, disabled, t,
               text => { props.edit('device', text) }, () => { props.resetField('device') })}
             {valueField('canness-device-lock', t('deviceLock'), t('deviceLockHint'), state.deviceLock, disabled, t,

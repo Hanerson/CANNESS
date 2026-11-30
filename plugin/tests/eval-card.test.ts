@@ -1,5 +1,9 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
+import { Children, isValidElement, type ReactElement, type ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { EvalCard, type EvalCardProps } from '../src/client/EvalCard.tsx'
+import { en, zh } from '../src/client/locales.ts'
 import { EvalCardController, EVAL_NS, type EvalSettings } from '../src/client/eval-card-controller.ts'
 import type { SettingsFormPathOp, SettingsFormScope } from '@deepseek-ai/dsh-client-ui-primitives'
 
@@ -12,7 +16,7 @@ async function settled(condition: () => boolean): Promise<void> {
   }
 }
 
-function fakeScope(section?: EvalSettings) {
+function fakeScope(section?: EvalSettings, user: Partial<EvalSettings> = {}) {
   const listeners = new Set<() => void>()
   const opsApplied: SettingsFormPathOp[] = []
   let revision = 0
@@ -21,7 +25,7 @@ function fakeScope(section?: EvalSettings) {
       status: section === undefined ? 'unavailable' : 'ready',
       value: section,
       base: {},
-      user: {},
+      user,
       writable: true,
       revision,
     }),
@@ -83,6 +87,127 @@ test('saving a target updates the device, lock, CANN environment and trusted SSH
   face.save()
   await settled(() => scope.opsApplied.length === 5)
   expect(scope.opsApplied).toEqual(expect.arrayContaining(Object.entries(values).map(([name, value]) => ({ op: 'set', path: [name], value }))))
+  card.dispose()
+})
+
+test('read roots round-trip as an array and can be emptied or reset independently', async () => {
+  const scope = fakeScope({ ...section, readRoots: ['/usr/local/Ascend'] }, { readRoots: ['/usr/local/Ascend'] })
+  const card = new EvalCardController(fakeCtx({}).ctx, scope.scope)
+  const face = card.inject()
+  const snapshot = face.hooks.evalCard.getSnapshot
+  expect(snapshot().readRoots.text).toBe('["/usr/local/Ascend"]')
+  expect(renderCard(card).some(node => node.props.id === 'canness-read-roots')).toBe(true)
+  face.edit('readRoots', '["/opt/cann", "/var/shared,headers"]')
+  face.save()
+  await settled(() => scope.opsApplied.length === 1 && !snapshot().saving)
+  face.edit('readRoots', '[]')
+  face.save()
+  await settled(() => scope.opsApplied.length === 2 && !snapshot().saving)
+  face.resetField('readRoots')
+  face.save()
+  await settled(() => scope.opsApplied.length === 3 && !snapshot().saving)
+  expect(scope.opsApplied).toEqual([
+    { op: 'set', path: ['readRoots'], value: ['/opt/cann', '/var/shared,headers'] },
+    { op: 'set', path: ['readRoots'], value: [] },
+    { op: 'unset', path: ['readRoots'] },
+  ])
+  card.dispose()
+})
+
+test.each(['"/opt/cann"', '["relative"]', '["/opt/.."]', '["/opt", false]'])('invalid read roots keep the form from saving: %s', text => {
+  const scope = fakeScope(section)
+  const card = new EvalCardController(fakeCtx({}).ctx, scope.scope)
+  const face = card.inject()
+  face.edit('readRoots', text)
+  face.save()
+  expect(face.hooks.evalCard.getSnapshot().readRoots.invalid).toBe(true)
+  expect(scope.opsApplied).toEqual([])
+  card.dispose()
+})
+
+type CardElement = ReactElement<{ children?: ReactNode; role?: string; id?: string; hint?: string; onClick?: () => void }>
+
+/** Walk the card's React output while keeping host controls as inspectable elements. */
+function cardElements(node: ReactNode): CardElement[] {
+  return Children.toArray(node).flatMap(child => {
+    if (!isValidElement<CardElement['props']>(child)) return []
+    const children = typeof child.type === 'function' && child.type.name === 'CannlabPanel'
+      ? (child.type as (props: typeof child.props) => ReactNode)(child.props)
+      : child.props.children
+    return [child, ...cardElements(children)]
+  })
+}
+
+function renderCard(card: EvalCardController, locale: typeof en = en): CardElement[] {
+  const face = card.inject()
+  const props = {
+    ...face,
+    t: (key: keyof typeof en) => locale[key],
+    useEvalCard: <T,>(select: (state: ReturnType<typeof face.hooks.evalCard.getSnapshot>) => T) => select(face.hooks.evalCard.getSnapshot()),
+  } as EvalCardProps
+  return cardElements(EvalCard(props))
+}
+
+test('the actual CANNLab card offers Disconnect only after an applied tunnel and shows failure details openly', async () => {
+  const scope = fakeScope(section)
+  const card = new EvalCardController(fakeCtx({}).ctx, scope.scope, undefined, {
+    status: async () => ({ signedIn: true, account: '', tunnel: { host: '127.0.0.1', port: 20022, username: 'canness', privateKeyPath: '/keys/local', instance: 'NPU', instanceId: 'npu-1' } }),
+    disconnect: async () => true,
+    connect: async (_instance, onEvent) => {
+      onEvent({ step: 'error', level: 'error', message: 'OAuth refused', detail: 'HTTP 401', at: 1 })
+      return { ok: false, reason: 'sign-in failed' }
+    },
+  })
+  const disconnectButton = (elements: CardElement[]) => elements.find(node => node.type === Button && node.props.children === en.cannlabDisconnect)
+  expect(disconnectButton(renderCard(card))).toBeUndefined()
+  await card.refreshCannlab()
+  expect(disconnectButton(renderCard(card))).toBeDefined()
+  const face = card.inject()
+  face.connectCannlab()
+  await settled(() => face.hooks.evalCard.getSnapshot().cannlab.status === 'error')
+  const elements = renderCard(card)
+  expect(elements.find(node => node.props.role === 'alert')?.props.children).toContain('sign-in failed')
+  expect(elements.some(node => node.props.children === 'HTTP 401')).toBe(true)
+  expect(elements.filter(node => node.type === 'details').some(node => cardElements(node.props.children).some(child => child.props.children === 'HTTP 401'))).toBe(false)
+  card.dispose()
+})
+
+test('the password control names the default credential reference in both languages', () => {
+  const card = new EvalCardController(fakeCtx({}).ctx, fakeScope(section).scope)
+  for (const locale of [en, zh]) {
+    expect(renderCard(card, locale).find(node => node.props.id === 'canness-password')?.props.hint).toContain('CANNNESS_SSH_PASSWORD')
+  }
+  card.dispose()
+})
+
+test('target comparison displays both SoCs and stages the ID only on request', async () => {
+  const scope = fakeScope(section)
+  const approvalId = 'canness-' + 'a'.repeat(24)
+  const loadReview = vi.fn(async () => ({
+    approvalId, operator: 'LogSoftmax',
+    declared: { soc: 'Ascend910B2', archFamily: 'ascend910b', npuArch: 'dav-2201' },
+    detected: { soc: 'Ascend950DT_9599', archFamily: 'ascend950', npuArch: 'dav-3510' },
+    detectedSoc: 'Ascend950DT_9599',
+  } as const))
+  const card = new EvalCardController(fakeCtx({}).ctx, scope.scope, undefined, undefined, loadReview)
+  const findButton = (label: string) => renderCard(card).find(node => node.type === Button && node.props.children === label)
+  const face = card.inject()
+
+  findButton(en.targetReviewRefresh)!.props.onClick!()
+  await settled(() => face.hooks.evalCard.getSnapshot().targetReview !== null)
+  expect(loadReview).toHaveBeenCalledWith('npu:22')
+  expect(renderCard(card).find(node => node.type === 'dl')?.props.children).toBeDefined()
+  expect(renderCard(card).filter(node => node.type === 'dd').map(node => node.props.children))
+    .toEqual(expect.arrayContaining(['Ascend910B2 · dav-2201', 'Ascend950DT_9599 · dav-3510']))
+  expect(face.hooks.evalCard.getSnapshot().targetApproval.text).toBe('')
+  findButton(en.targetReviewStage)!.props.onClick!()
+  expect(face.hooks.evalCard.getSnapshot().targetApproval.text).toBe(approvalId)
+  expect(scope.opsApplied).toEqual([])
+  face.save()
+  await settled(() => scope.opsApplied.length === 1)
+  expect(scope.opsApplied).toEqual([{ op: 'set', path: ['targetApproval'], value: approvalId }])
+  face.edit('host', 'other-npu')
+  expect(findButton(en.targetReviewStage)).toBeUndefined()
   card.dispose()
 })
 

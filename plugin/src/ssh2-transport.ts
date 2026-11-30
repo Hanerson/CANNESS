@@ -265,7 +265,9 @@ export function shellFromClient(client: ShellClient): RemoteShell {
             const exitCode = code ?? (signal === undefined && typeof closeCode === 'number' ? closeCode : undefined)
             const diagnostic = signal ? `SSH command terminated by ${signal}` : 'SSH channel closed without an exit status'
             resolve({ code: exitCode ?? 1, stdout, stderr: exitCode === undefined
-              ? [stderr.trimEnd(), diagnostic].filter(Boolean).join('\n') : stderr })
+              ? [stderr.trimEnd(), diagnostic].filter(Boolean).join('\n') : stderr,
+              ...(exitCode === undefined ? { exitConfirmed: false } : {}),
+            })
           }
           stream.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8') })
           stream.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8') })
@@ -313,7 +315,7 @@ function sftpLike(sftp: SFTPWrapper, end: () => void): SftpLike {
   }
 }
 
-function connectConfig(opts: SftpOptions) {
+function connectConfig(opts: SftpOptions, reject: (error: Error) => void) {
   const fingerprint = opts.hostFingerprint?.trim()
   if (fingerprint && !/^SHA256:[A-Za-z0-9+/]{43}$/u.test(fingerprint)) {
     throw new Error('hostFingerprint must be an OpenSSH SHA256 fingerprint')
@@ -325,7 +327,12 @@ function connectConfig(opts: SftpOptions) {
     ...(opts.privateKey !== undefined ? { privateKey: opts.privateKey } : {}),
     ...(opts.password !== undefined ? { password: opts.password } : {}),
     ...(fingerprint ? {
-      hostVerifier: (key: Buffer) => `SHA256:${createHash('sha256').update(key).digest('base64').replace(/=+$/u, '')}` === fingerprint,
+      hostVerifier: (key: Buffer) => {
+        const received = `SHA256:${createHash('sha256').update(key).digest('base64').replace(/=+$/u, '')}`
+        if (received === fingerprint) return true
+        reject(new Error(`SSH host key mismatch: expected ${fingerprint}, received ${received}. Verify the received fingerprint through a trusted channel before updating the pin.`))
+        return false
+      },
     } : {}),
   }
 }
@@ -348,7 +355,7 @@ function openSession<T>(client: DialClient, opts: SftpOptions, build: (sftp: SFT
         }
         resolve(build(sftp, end))
       })
-    }).on('error', reject).connect(connectConfig(opts))
+    }).on('error', reject).connect(connectConfig(opts, reject))
   })
 }
 
@@ -371,7 +378,7 @@ export function openExecRemote(client: RemoteClient, opts: SftpOptions): Promise
     }
     client.on('ready', () => {
       resolve(remoteFromShell(shellFromClient(client), end))
-    }).on('error', reject).connect(connectConfig(opts))
+    }).on('error', reject).connect(connectConfig(opts, reject))
   })
 }
 

@@ -166,7 +166,9 @@ test.each([undefined, 'TERM'])('exec reports an unknown exit status as a failure
   channel.emit('data', Buffer.from('ok\n'))
   if (signal) channel.emit('exit', null, signal)
   channel.emit('close')
-  await expect(pending).resolves.toMatchObject({ code: 1, stdout: 'ok\n', stderr: expect.stringContaining(signal ?? 'exit status') })
+  await expect(pending).resolves.toMatchObject({
+    code: 1, stdout: 'ok\n', stderr: expect.stringContaining(signal ?? 'exit status'), exitConfirmed: false,
+  })
 })
 
 test('exec preserves an explicit success and surfaces channel errors', async () => {

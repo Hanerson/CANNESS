@@ -45,7 +45,7 @@ jobs:
         run: pnpm check
 
       - name: Unit tests
-        run: pnpm test
+        run: pnpm test --maxWorkers=${{ runner.os == 'Windows' && '2' || '4' }} --testTimeout=15000
 
       - name: Knowledge base
         run: pnpm kb:validate
@@ -56,6 +56,7 @@ jobs:
           py="$(command -v python3 || command -v python)"
           "$py" -m py_compile remote/runner.py remote/validate_submission.py remote/retention.py
           bash -n templates/cannbench/build.sh
+          bash -n templates/build-contract/build.sh
 
       - name: Remote Python unit tests
         run: python -m unittest discover -s tests -p 'test_*.py'

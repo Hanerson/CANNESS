@@ -6,7 +6,7 @@
 | 优先级 | **P2** |
 | 组件 | `plugin/src/package-files.ts`、`generator-sources.ts`、`templates/build-contract/build.sh` |
 | 首次发现 | 2026-11-27 只读评估 |
-| 状态 | **fixed** |
+| 状态 | **design** |
 | 标签 | `layers`, `build-contract` |
 | 复核 | 2026-11-27。保留为覆盖缺口 |
 

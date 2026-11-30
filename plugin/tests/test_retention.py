@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 
@@ -44,10 +45,58 @@ class RetentionTests(unittest.TestCase):
             self.invoke('eval', '--inbox', inbox, '--outbox', outbox, '--generation', GENERATION,
                         '--current', names[0], '--keep', 1)
             self.assertFalse((inbox / GENERATION / names[1]).exists())
-            self.assertFalse((outbox / GENERATION / names[1]).exists())
+            self.assertTrue((outbox / GENERATION / names[1] / GENERATION / 'results.json').is_file())
             self.assertTrue((outbox / GENERATION / names[0]).is_dir())
             self.assertTrue((outbox / GENERATION / names[2]).is_dir())
             self.assertEqual({path.name for path in (inbox / GENERATION).iterdir()}, set(names) - {names[1]} | {unknown.name})
+
+    def test_failed_or_probe_attempts_keep_diagnostics_and_discard_package(self):
+        with tempfile.TemporaryDirectory(prefix='gc-') as directory:
+            base = Path(directory)
+            inbox, outbox = base / 'in', base / 'out'
+            failed, reported_failure, probe = [self.attempt_name('attempt', number) for number in range(3)]
+            for name in (failed, reported_failure, probe):
+                (inbox / GENERATION / name / GENERATION).mkdir(parents=True)
+            self.write_result(outbox / GENERATION / reported_failure / GENERATION / 'results.json', 1,
+                              {'status': 'compile_fail', 'generationId': GENERATION, 'compile': {'log': 'details'}})
+            self.write_result(outbox / GENERATION / probe / GENERATION / 'results.json', 2,
+                              {'status': 'pass', 'generationId': GENERATION})
+            args = ('eval', '--inbox', inbox, '--outbox', outbox, '--generation', GENERATION, '--keep', 8)
+            self.invoke(*args, '--current', failed, '--discard-current', '--diagnostics', 'YnVpbGQgZmFpbGVk')
+            self.assertEqual((outbox / GENERATION / failed / 'runner.log').read_text(), 'build failed')
+            self.assertFalse((inbox / GENERATION / failed).exists())
+            self.assertFalse((inbox / GENERATION / reported_failure).exists())
+            self.invoke(*args, '--current', probe, '--discard-current')
+            self.assertFalse((inbox / GENERATION / probe).exists())
+            self.assertTrue((outbox / GENERATION / probe / GENERATION / 'results.json').is_file())
+
+    @unittest.skipUnless(sys.platform == 'linux', 'the remote runner lease uses Linux directory locks')
+    def test_expires_leased_orphans_across_generations_but_respects_active_and_unknown_attempts(self):
+        import fcntl
+
+        with tempfile.TemporaryDirectory(prefix='gc-') as directory:
+            base = Path(directory)
+            inbox, outbox = base / 'in', base / 'out'
+            expired_gen = 'gen-interrupted-probe'
+            expired, active, fresh, unknown, current = [self.attempt_name('attempt', number) for number in range(5)]
+            for name in (expired, active, fresh, unknown):
+                attempt = inbox / expired_gen / name
+                attempt.mkdir(parents=True)
+                if name != unknown:
+                    marker = attempt / '.canness-retention-lease'
+                    marker.write_text('probe\n', encoding='utf-8')
+                    if name != fresh:
+                        old = time.time() - 2 * 86400
+                        os.utime(marker, (old, old))
+            active_fd = os.open(inbox / expired_gen / active, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(active_fd, fcntl.LOCK_EX)
+                self.invoke('eval', '--inbox', inbox, '--outbox', outbox, '--generation', GENERATION,
+                            '--current', current, '--keep', 8)
+                self.assertEqual({path.name for path in (inbox / expired_gen).iterdir()}, {active, fresh, unknown})
+                self.assertTrue((outbox / expired_gen / expired / 'runner.log').is_file())
+            finally:
+                os.close(active_fd)
 
     def test_validation_cleanup_touches_only_completed_validation_attempts(self):
         with tempfile.TemporaryDirectory(prefix='gc-') as directory:

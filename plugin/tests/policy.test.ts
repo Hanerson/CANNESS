@@ -49,6 +49,19 @@ test('two timeouts stop', () => {
   expect(stopReason(state, config)).toBe('timeouts')
 })
 
+test('typed infrastructure errors do not spend an iteration or a timeout', () => {
+  const initial = emptyState()
+  const error = report({
+    status: 'error',
+    runRecord: {
+      timestamp: '2026-11-30T00:00:00Z', host: 'fixture', toolchain: 'fixture', durationMs: 1,
+      params: { failureKind: 'infrastructure' },
+    },
+  })
+  expect(applyReport(initial, error)).toMatchObject({ validIterations: 0, timeouts: 0, compileRetries: 0 })
+  expect(applyReport(initial, report({ status: 'error' })).validIterations).toBe(1)
+})
+
 test('a passing kernel at or under target stops as targetMet', () => {
   const state = applyReport(emptyState(), report({ status: 'pass' }))
   expect(state.validIterations).toBe(1)

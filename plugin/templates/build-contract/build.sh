@@ -31,9 +31,15 @@ INCLUDES=(
   -I"$CANN/aarch64-linux/include"
   -I"$CANN/include"
 )
-FLAGS=(-x cce -std=c++17 "--cce-soc-version=$SOC_VERSION" --cce-soc-core-type=VecCore)
-printf 'CANNESS_BUILD dialect=legacy\nCANNESS_BUILD soc=%s\nCANNESS_BUILD npu_arch=%s\nCANNESS_BUILD flags=%s\n' \
-  "$SOC_VERSION" "$NPU_ARCH" "${FLAGS[*]}"
+if [[ "$NPU_ARCH" == dav-3510 ]]; then
+  dialect=modern
+  FLAGS=(-xasc -std=c++17 "--npu-arch=$NPU_ARCH")
+else
+  dialect=legacy
+  FLAGS=(-x cce -std=c++17 "--cce-soc-version=$SOC_VERSION" --cce-soc-core-type=VecCore)
+fi
+printf 'CANNESS_BUILD dialect=%s\nCANNESS_BUILD soc=%s\nCANNESS_BUILD npu_arch=%s\nCANNESS_BUILD flags=%s\n' \
+  "$dialect" "$SOC_VERSION" "$NPU_ARCH" "${FLAGS[*]}"
 
 # Kernel object: GET_TILING_DATA / DTYPE_X come from the generic shim.
 "$BISHENG" "${FLAGS[@]}" "${INCLUDES[@]}" -include "$HERE/canness_tiling.h" \
@@ -53,7 +59,9 @@ LINK_LIBS=(
 # CANN 8.0.1 needs the CCE fat-object linker to resolve the device runtime
 # (__cce_rtLaunch / rtLinkedDevBinaryRegister); CANN 9.x links the two objects
 # directly. Try the plain link first so 9.x keeps its existing behavior.
-if ! "$BISHENG" main.o kernel.o -o canness_run "${LINK_LIBS[@]}"; then
+if [[ "$dialect" == modern ]]; then
+  "$BISHENG" main.o kernel.o -o canness_run "${LINK_LIBS[@]}"
+elif ! "$BISHENG" main.o kernel.o -o canness_run "${LINK_LIBS[@]}"; then
   echo "build.sh: plain link failed; retrying with --cce-fatobj-link (CANN 8.x runtime)" >&2
   "$BISHENG" --cce-fatobj-link main.o kernel.o -o canness_run "${LINK_LIBS[@]}"
 fi

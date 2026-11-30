@@ -18,7 +18,7 @@
   float 输入直接在同一 obuf 上算，不需要临时 tile。
 - tiling：`tile = UB / (4 + 4/elemsize)`，32B 对齐；`blockDim = min(AIV 核数, ceil(N/1024))`；
   2 个 in + 2 个 out 队列 + 1 个 fp32 临时 tile。尾部用 `DataCopyPad`。
-- 结果（官方 cann-bench 评测器，910C / CANN 9.0.0）：20/20 通过，score **65.41**，
+- 历史记载（官方 cann-bench 评测器，910C / CANN 9.0.0，原始报告未找到）：20/20 通过，score **65.41**，
   平均加速比 1.05×，最大 MARE `9.2e-4`（fp16 阈值 9.8e-3）。
   case 1（1M fp16）kernel 5.4 µs（baseline 4.1 µs）。
 

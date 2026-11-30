@@ -8,7 +8,7 @@ import { emptyState } from './policy.js'
 import { sha256 } from './provenance.js'
 import { parseSpec } from './spec.js'
 
-type ProbeRemote = Pick<RunInput, 'files' | 'inbox' | 'outbox' | 'timeoutMs' | 'intervalMs' | 'setEnv' | 'device' | 'deviceLock'>
+type ProbeRemote = Pick<RunInput, 'files' | 'inbox' | 'outbox' | 'timeoutMs' | 'intervalMs' | 'setEnv' | 'device' | 'deviceLock' | 'retainAttempts'>
 
 export async function runIntrinsicProbe(remote: ProbeRemote, input: { kernel: string; golden: string; spec: unknown }) {
   if (!input.kernel.trim() || !input.golden.trim()) throw new Error('probe requires nonempty kernel and golden source')

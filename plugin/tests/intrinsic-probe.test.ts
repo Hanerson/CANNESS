@@ -24,6 +24,7 @@ test('probe_run sends a signed temporary kernel and golden without changing the 
     const remote = new MemoryRemote()
     let passes = true
     remote.execHandler = command => {
+      if (command.includes(' - eval --inbox')) return { code: 0, stdout: '', stderr: '' }
       const generation = /--generation '([^']+)'/.exec(command)![1]
       const inbox = /--inbox '([^']+)'/.exec(command)![1]
       const outbox = /--outbox '([^']+)'/.exec(command)![1]
@@ -47,7 +48,7 @@ test('probe_run sends a signed temporary kernel and golden without changing the 
       workspace, host: vol('npu'), port: vol(22), username: vol('npu'), privateKeyPath: vol(key),
       hostFingerprint: vol('SHA256:' + 'A'.repeat(43)),
       passwordEnv: vol(''), inbox: vol('/in'), outbox: vol('/out'), setEnv: vol(''),
-      timeoutSec: vol(1), pollIntervalMs: vol(1), device: vol('3'), deviceLock: vol('/tmp/test.lock'),
+      timeoutSec: vol(1), pollIntervalMs: vol(1), device: vol('3'), deviceLock: vol('/tmp/test.lock'), retainAttempts: vol(8),
     } as never, async () => remote, undefined, { matches: () => false, health: async () => 'none', renew: async () => false })
     const probe = tools.find(tool => tool.name === 'probe_run')
     expect(probe).toBeDefined()
@@ -65,6 +66,7 @@ test('probe_run sends a signed temporary kernel and golden without changing the 
       report: { status: 'pass', correctness: { ok: true }, performance: { kernelTimeUs: null } },
       kernelSha256: sha256(kernel), goldenSha256: sha256(golden),
     })
+    expect(remote.execCalls.at(-1)).toContain('--discard-current')
     expect(readFileSync(livePath)).toEqual(before)
     const kbRoot = fileURLToPath(new URL('../knowledge_base/', import.meta.url))
     registerKnowledge({ tools: { register: (tool: typeof tools[number]) => tools.push(tool) } } as never, { kbRoot, workspace })

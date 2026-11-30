@@ -59,4 +59,4 @@ CAN-215、CAN-222。
 
 ## 处置和验证
 
-兼容真实 canness_kernel 名，只计算匹配行。零匹配报告错误。历史 CSV 证据与混合行回归均纳入。 [历史 CSV 摘录](evidence/op-summary.csv)
+兼容真实 canness_kernel 名，只计算匹配行。零匹配报告错误。历史 CSV 证据与混合行回归均纳入。 [历史 CSV 摘录](evidence/op_summary.csv)

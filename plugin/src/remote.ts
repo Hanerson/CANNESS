@@ -22,6 +22,8 @@ export interface ExecResult {
   code: number
   stdout: string
   stderr: string
+  /** False when the transport supplied a fallback code without a remote exit status. */
+  exitConfirmed?: boolean
 }
 
 /** Runs one command through the remote login shell (POSIX). */

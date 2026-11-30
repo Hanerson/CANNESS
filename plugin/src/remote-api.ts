@@ -1,5 +1,5 @@
 /**
- * Host half of the CANNESS remote-connection surface: four routes on the
+ * Host half of the CANNESS remote-connection surface: routes on the
  * composition's `webServer`.
  *
  * Why routes and not a session command: a reachability check and an OAuth
@@ -25,6 +25,7 @@ import { openExternal } from './cannlab/open-browser.js'
 import { DEFAULT_TOKEN_REF } from './cannlab/constants.js'
 import { probeTcp } from './probe.js'
 import type { CannlabFrame, CannlabStatus } from './cannlab/types.js'
+import { readPendingTargetReview } from './target-review.js'
 
 /** Cordis function-plugin name. */
 export const name = 'canness-remote'
@@ -37,6 +38,7 @@ export const PROBE_PATH = '/canness/probe'
 export const CANNLAB_CONNECT_PATH = '/canness/cannlab/connect'
 export const CANNLAB_DISCONNECT_PATH = '/canness/cannlab/disconnect'
 export const CANNLAB_STATUS_PATH = '/canness/cannlab/status'
+export const TARGET_REVIEW_PATH = '/canness/target-review'
 
 /** The remote-connection plugin's configuration. */
 export interface Config {
@@ -156,7 +158,7 @@ function keyDirOf(config: Config): string {
 }
 
 /**
- * Register the four remote-connection routes.
+ * Register the remote-connection and target-review routes.
  * @param ctx - the plugin context carrying `webServer` (and usually `connection`).
  * @param config - resolved plugin configuration.
  */
@@ -172,15 +174,37 @@ export function apply(ctx: Context, config: Config): void {
   const webServer = (): WebServerLike => Reflect.get(ctx, 'webServer') as WebServerLike
 
   /** Answer an unauthenticated or cross-origin request; true when it was rejected. */
-  const rejected = (req: IncomingMessage, res: ServerResponse): boolean => {
+  const rejected = (req: IncomingMessage, res: ServerResponse, requireConnection = false): boolean => {
     const check = connection()
-    if (check === undefined) return false
-    const rejection = check.requestRejection(req)
+    const rejection = check === undefined ? (requireConnection ? 401 : undefined) : check.requestRejection(req)
     if (rejection === undefined) return false
     res.statusCode = rejection
     res.end()
     return true
   }
+
+  ctx.effect(() => webServer().register({
+    kind: 'exact',
+    path: TARGET_REVIEW_PATH,
+    handler: async (req, res) => {
+      if (rejected(req, res, true)) return
+      if (req.method !== 'POST') {
+        sendMethodNotAllowed(res, 'POST')
+        return
+      }
+      const body = await readJsonBody(req)
+      if (!body.ok) {
+        sendJson(res, body.status, { error: body.message })
+        return
+      }
+      const { endpoint } = body.value
+      if (typeof endpoint !== 'string' || endpoint.length === 0 || endpoint.length > 1024) {
+        sendJson(res, 400, { error: 'endpoint must be a non-empty string of up to 1024 characters' })
+        return
+      }
+      sendJson(res, 200, readPendingTargetReview(endpoint))
+    },
+  }), `canness-remote: POST ${TARGET_REVIEW_PATH}`)
 
   ctx.effect(() => webServer().register({
     kind: 'exact',

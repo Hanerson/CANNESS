@@ -65,10 +65,19 @@ MAX_LAUNCH_BLOCKS = 128
 MAX_SAFE_INTEGER = (1 << 53) - 1
 CSV_DIR = 'mindstudio_profiler_output'
 KERNEL_ENTRY = 'canness_kernel'
+# The CANNBench export renames the entry for each of these exact variants.
+EXPORTED_KERNEL_ENTRIES = {f'{KERNEL_ENTRY}_{variant}' for variant in
+                           ('default', 'float32', 'float16', 'bfloat16', 'int32', 'int64')}
 DEVICE_UNAVAILABLE = re.compile(r'no visible (?:npu )?devices?|\b(?:npu )?device (?:is )?busy\b|no npu devices? (?:found|available)', re.I)
 RUN_FAILURE_SIGNAL = re.compile(
-    r'CANNESS_ERROR|vector core exception|aivec error|aicore exception|GM address accessed by scalar exceeds|'
-    + DEVICE_UNAVAILABLE.pattern, re.I,
+    r'CANNESS_ERROR|vector core exception|aivec error|aicore exception|GM address accessed by scalar exceeds', re.I,
+)
+PROFILE_APPLICATION_FAILURE = re.compile(
+    r'\b(?:application|process)\b[^\n]*(?:failed|exited (?:with (?:code )?)?[1-9]|abnormal)|\bsegmentation fault\b', re.I,
+)
+PROFILE_TOOL_FAILURE = re.compile(
+    r'\b(?:failed to (?:initialize|start) (?:the )?(?:profiling|profiler|collector)\b|'
+    r'profil(?:ing|er) (?:initialization|export) failed\b)|^flock: cannot open lock file', re.I | re.M,
 )
 # The published Ascend 910 memory hierarchy lists GM->UB at 1.2 TB/s.
 # This is for the original 910, not 910B. Unknown chips stay null until an
@@ -149,7 +158,7 @@ def run_params(manifest: dict, config: dict) -> dict:
         for source in (config, manifest):
             if key in source and key not in params:
                 params[key] = source[key]
-    for key in ('launch', 'requestedLaunch', 'tiling', 'kernelBudget'):
+    for key in ('launch', 'requestedLaunch', 'tiling', 'kernelBudget', 'failureKind'):
         params.pop(key, None)
     launch = launch_fields(config.get('launch'))
     for key, aliases in {'block_dim': ('blockDim', 'block_dim'),
@@ -378,6 +387,10 @@ def inspect_environment(args: argparse.Namespace, deadline: float | None = None)
 
 def preflight(args: argparse.Namespace) -> int:
     facts = inspect_environment(args)
+    if os.name == 'posix':
+        facts['runtime'] = 'container' if any(Path(marker).is_file() for marker in ('/.dockerenv', '/run/.containerenv')) else 'unknown'
+    else:
+        facts['runtime'] = 'unknown'
     detected_soc = detect_soc(args, facts['setEnv'])
     facts['detectedSoc'] = detected_soc
     soc_env = facts['socVersionEnv']
@@ -742,7 +755,7 @@ def profile_from_csv(outdir: Path, operator_name: str,
         return None, f'no CSV under {outdir} (no {CSV_DIR}/ and no *.csv anywhere below it)'
     summary_rows = [read_csv_rows(path) for path in paths if 'op_summary' in path.name.lower()]
     statistic_rows = [read_csv_rows(path) for path in paths if 'op_statistic' in path.name.lower()]
-    operator_names = {operator_name, KERNEL_ENTRY} - {''}
+    operator_names = ({operator_name, KERNEL_ENTRY} | EXPORTED_KERNEL_ENTRIES) - {''}
     statistic_evidence = [row for rows, mapping in statistic_rows for row in rows
                           if row_matches(row, mapping, operator_names)]
 
@@ -783,22 +796,38 @@ def profile_executable(
     operator_name: str,
     runs: int,
     deadline: float | None = None,
-) -> tuple[dict | None, str, str]:
-    """Run msprof once over N application iterations and parse its CSV."""
+) -> tuple[dict | None, str, str, str | None]:
+    """Return the profile, diagnostic, command log and any infrastructure failure kind."""
     outdir = package / f'.msprof-{uuid.uuid4().hex}'
-    outdir.mkdir(parents=True, exist_ok=True)
     msprof = args.msprof or shutil.which('msprof') or 'msprof'
     argv = [bash_path(msprof), f'--application={bash_path(executable)} {runs}',
             f'--output={bash_path(outdir)}', '--aic-metrics=PipeUtilization']
-    done = run_command(argv, env_prefix, remaining_timeout(argv, args.msprof_timeout, deadline),
-                       cwd=package, lock=args.lock, bash_exe=args.bash)
-    log = truncate((done.stdout or '') + (done.stderr or ''))
+    try:
+        outdir.mkdir(parents=True, exist_ok=True)
+        done = run_command(argv, env_prefix, remaining_timeout(argv, args.msprof_timeout, deadline),
+                           cwd=package, lock=args.lock, bash_exe=args.bash)
+    except OSError as error:
+        return None, f'could not start msprof: {error}', '', 'infrastructure'
+    output = (done.stdout or '') + '\n' + (done.stderr or '')
+    log = truncate(output)
+    candidate_failure = next((line for line in output.splitlines()
+                              if not DEVICE_UNAVAILABLE.search(line)
+                              and (RUN_FAILURE_SIGNAL.search(line) or PROFILE_APPLICATION_FAILURE.search(line))), None)
+    kind = None
+    if not candidate_failure and DEVICE_UNAVAILABLE.search(output):
+        kind = 'device_unavailable'
     if done.returncode != 0:
-        return None, f'msprof exited {done.returncode}: {first_line(done.stderr or done.stdout)}', log
+        environment = getattr(args, 'environment_facts', {})
+        missing_profiler = done.returncode in (126, 127) and 'msprof' in environment and not environment['msprof']
+        # A nonzero msprof exit can originate in the profiled executable.
+        if not (candidate_failure or kind) and (missing_profiler or PROFILE_TOOL_FAILURE.search(output)):
+            kind = 'infrastructure'
+        return None, f'msprof exited {done.returncode}: {first_line(done.stderr or done.stdout)}', log, kind
+    if candidate_failure or kind:
+        signal = candidate_failure or next(line for line in output.splitlines() if DEVICE_UNAVAILABLE.search(line))
+        return None, f'msprof application: {signal.strip()[:2000]}', log, kind
     profile, error = profile_from_csv(outdir, operator_name, min(5, runs // 5))
-    if profile is None:
-        return None, error, log
-    return profile, '', log
+    return profile, error, log, 'infrastructure' if profile is None else None
 
 
 def make_report(
@@ -840,16 +869,16 @@ def evaluate(package: Path, generation: str, args: argparse.Namespace) -> dict:
     started = time.time()
     budget_sec = getattr(args, 'budget_sec', None)
     deadline = time.monotonic() + budget_sec if budget_sec is not None else None
-    manifest_path = package / 'manifest.json'
-    manifest: dict = {}
+    metadata_path = package / 'manifest.json'
     config: dict = {}
     try:
-        manifest = load_json(manifest_path)
-        if (package / 'config.json').is_file():
-            config = load_json(package / 'config.json')
-    except (OSError, ValueError, json.JSONDecodeError) as error:
-        report = make_report(generation, None, summary=f'malformed manifest.json: {error}')
-        report['runRecord'] = record(started, {}, args)
+        manifest = load_json(metadata_path)
+        metadata_path = package / 'config.json'
+        if metadata_path.exists():
+            config = load_json(metadata_path)
+    except (OSError, ValueError) as error:
+        report = make_report(generation, None, summary=f'malformed {metadata_path.name}: {error}')
+        report['runRecord'] = record(started, {'failureKind': 'infrastructure'}, args)
         return report
 
     generation = str(manifest.get('generationId') or generation)
@@ -975,7 +1004,8 @@ def evaluate(package: Path, generation: str, args: argparse.Namespace) -> dict:
     if correctness_run.returncode != 0:
         if DEVICE_UNAVAILABLE.search(correctness_output):
             params['failureKind'] = 'device_unavailable'
-        signal = next((line for line in correctness_output.splitlines() if RUN_FAILURE_SIGNAL.search(line)), '')
+        signal = next((line for line in correctness_output.splitlines()
+                       if RUN_FAILURE_SIGNAL.search(line) or DEVICE_UNAVAILABLE.search(line)), '')
         if signal and signal not in correctness_log:
             correctness_log += '\n' + signal[:2000]
         report = make_report(generation, target, status='error', compile_ok=True,
@@ -1062,7 +1092,7 @@ def evaluate(package: Path, generation: str, args: argparse.Namespace) -> dict:
 
     phase_started = time.perf_counter()
     try:
-        profile, perf_error, msprof_log = profile_executable(
+        profile, perf_error, msprof_log, failure_kind = profile_executable(
             executable, package, args, env_prefix, str(operator_name), runs, deadline)
     except subprocess.TimeoutExpired as error:
         params['phaseTimingsMs']['profileMs'] = (time.perf_counter() - phase_started) * 1000
@@ -1074,6 +1104,8 @@ def evaluate(package: Path, generation: str, args: argparse.Namespace) -> dict:
     params['phaseTimingsMs']['profileMs'] = (time.perf_counter() - phase_started) * 1000
 
     if profile is None:
+        if failure_kind is not None:
+            params['failureKind'] = failure_kind
         report = make_report(
             generation, target, status='error', compile_ok=True,
             compile_log=f'{compile_log}\n{correctness_log}\n{msprof_log}'.strip(),

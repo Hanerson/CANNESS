@@ -15,8 +15,11 @@ export type CannessSettingsLocaleKey =
   | 'privateKeyPath' | 'privateKeyPathHint'
   | 'host' | 'hostHint' | 'port' | 'portHint' | 'username' | 'usernameHint'
   | 'inbox' | 'inboxHint' | 'outbox' | 'outboxHint'
+  | 'readRoots' | 'readRootsHint'
   | 'hostFingerprint' | 'hostFingerprintHint' | 'device' | 'deviceHint'
   | 'targetApproval' | 'targetApprovalHint'
+  | 'targetReviewTitle' | 'targetReviewRefresh' | 'targetReviewLoading' | 'targetReviewEmpty' | 'targetReviewFailed'
+  | 'targetReviewOperator' | 'targetReviewDeclared' | 'targetReviewDetected' | 'targetReviewUnknown' | 'targetReviewStage'
   | 'deviceLock' | 'deviceLockHint' | 'setEnv' | 'setEnvHint'
   | 'advanced'
   | 'timeoutSec' | 'timeoutSecHint' | 'pollIntervalMs' | 'pollIntervalMsHint'
@@ -59,7 +62,7 @@ export const zh: Record<CannessSettingsLocaleKey, string> = {
   probeResultMissing: '探测命令没有返回可识别的结果。',
   saved: '已保存',
   password: 'SSH 密码',
-  passwordHint: '保存在凭据存储中，不写入配置文件。留空表示保持当前密码。',
+  passwordHint: '密码写入凭据存储，默认引用名为 CANNNESS_SSH_PASSWORD。留空保留当前密码。',
   passwordSet: '已配置密码',
   passwordUnset: '未配置密码',
   privateKeyPath: '私钥文件路径',
@@ -77,7 +80,19 @@ export const zh: Record<CannessSettingsLocaleKey, string> = {
   hostFingerprint: 'SSH 主机密钥指纹',
   hostFingerprintHint: '直连或手工转发需要经独立核验的 OpenSSH SHA256 指纹。',
   targetApproval: '目标硬件确认',
-  targetApprovalHint: '核对规格声明与探测硬件后，填入 submit_spec 返回的确认编号。',
+  targetApprovalHint: '核对两侧硬件后，使用对比结果的确认编号并保存。也可以填入 submit_spec 返回的编号。',
+  targetReviewTitle: '目标硬件',
+  targetReviewRefresh: '刷新硬件对比',
+  targetReviewLoading: '正在读取硬件对比…',
+  targetReviewEmpty: '当前 SSH 端点没有待确认的硬件对比。',
+  targetReviewFailed: '读取硬件对比失败，请重试。',
+  targetReviewOperator: '算子',
+  targetReviewDeclared: '规格声明',
+  targetReviewDetected: '探测结果',
+  targetReviewUnknown: '未提供',
+  targetReviewStage: '填入确认编号',
+  readRoots: '额外可读目录',
+  readRootsHint: '输入远端绝对目录的 JSON 数组，例如 ["/opt/cann"]。输入 [] 可清空额外目录。',
   device: 'NPU 设备号',
   deviceHint: '远端设备编号。留空使用远端默认设备。',
   deviceLock: '设备锁路径',
@@ -157,7 +172,7 @@ export const en: Record<CannessSettingsLocaleKey, string> = {
   probeResultMissing: 'The probe command returned no recognizable result.',
   saved: 'Saved',
   password: 'SSH password',
-  passwordHint: 'Stored in the credentials store, never in the settings file. Leave blank to keep the current password.',
+  passwordHint: 'Stored in the credentials store. The default reference is CANNNESS_SSH_PASSWORD. Leave blank to keep the current password.',
   passwordSet: 'A password is configured.',
   passwordUnset: 'No password is configured.',
   privateKeyPath: 'Private key file path',
@@ -175,7 +190,19 @@ export const en: Record<CannessSettingsLocaleKey, string> = {
   hostFingerprint: 'SSH host key fingerprint',
   hostFingerprintHint: 'Enter an independently verified OpenSSH SHA256 fingerprint.',
   targetApproval: 'Target approval',
-  targetApprovalHint: 'Review the declared and detected hardware, then enter the approval ID from submit_spec.',
+  targetApprovalHint: 'Review the comparison, use its approval ID, and save. You can also enter the ID from submit_spec.',
+  targetReviewTitle: 'Target hardware',
+  targetReviewRefresh: 'Refresh comparison',
+  targetReviewLoading: 'Reading the target comparison…',
+  targetReviewEmpty: 'The saved SSH endpoint has no pending hardware comparison.',
+  targetReviewFailed: 'Could not read the hardware comparison. Try again.',
+  targetReviewOperator: 'Operator',
+  targetReviewDeclared: 'Declared hardware',
+  targetReviewDetected: 'Detected hardware',
+  targetReviewUnknown: 'Unavailable',
+  targetReviewStage: 'Use this approval ID',
+  readRoots: 'Additional readable directories',
+  readRootsHint: 'Enter a JSON array of absolute remote directories, such as ["/opt/cann"]. Enter [] to clear the additional directories.',
   device: 'NPU device',
   deviceHint: 'Remote device number. Leave blank to use the server default.',
   deviceLock: 'Device lock path',

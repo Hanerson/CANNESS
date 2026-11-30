@@ -1,6 +1,6 @@
 # CANNESS Issue 复核与修复归档
 
-本轮评估与修复记录于 2026-11-27。以下环境与版本信息对应修复前的评估基线。
+本目录是这批 issue 的权威归档。以下环境与版本信息对应 2026-11-27 修复前的评估基线。
 
 2026-11-27 按 [复核反馈](CANNESS-issue-review-feedback-2026-11-27.md) 改过一版。被复核否定的结论已从对应条目里删除或收窄。CAN-214 并入仓库已有的 CAN-114，不再作为新的开放缺陷。
 
@@ -36,7 +36,7 @@
 | [CAN-206](CAN-206-symbolic-shape-silently-32768.md) | P1 | 设计 | fixed | 符号维在打包时静默变成 32768 个元素 |
 | [CAN-207](CAN-207-hardware-filter-hides-contracts.md) | P1 | 设计 | fixed | 查询指定 Ascend910B2 时，Exp、ArgMax、GQA 为零命中 |
 | [CAN-208](CAN-208-gelu-formula-contradicts-code.md) | P2 | 缺陷 | fixed | `Gelu.md` 的文字推导把 tanh 的输入多乘了一倍 |
-| [CAN-209](CAN-209-three-layers-never-compiled.md) | P2 | 设计 | fixed | host、API、plugin 缺少编译验证 |
+| [CAN-209](CAN-209-three-layers-never-compiled.md) | P2 | 设计 | design | host、API、plugin 是可选参考源码 |
 | [CAN-210](CAN-210-cannbench-note-stale.md) | P2 | 文档 | fixed | `CannBench_Submit.md` 的目录和分数记录与现行导出器并列不清 |
 | [CAN-211](CAN-211-provenance-is-self-reported.md) | P2 | 设计 | fixed | 来源声明的 sha256 只做格式校验 |
 | [CAN-212](CAN-212-ssh-accepts-any-host-key.md) | P2 | 安全 | fixed | 插件的 SSH 传输不校验主机密钥 |
@@ -47,7 +47,7 @@
 | [CAN-217](CAN-217-python-validators-not-in-ci.md) | P2 | 测试 | fixed | 两份独立 Python 测试未进入 CI |
 | [CAN-218](CAN-218-dsh-pin-lags-local-harness.md) | P3 | 验证 | verified | 记录插件 peer 0.2.1-rc.3 与本机 dsh 0.2.2-rc.2 的组合 |
 | [CAN-219](CAN-219-docs-lag-current-tree.md) | P2 | 文档 | fixed | 知识库索引、工具参考和 TODO 计数与当前树不一致 |
-| [CAN-220](CAN-220-hygiene-followups.md) | P3 | 卫生 | partial | 凭据名三个 N、未调用的 `--loop`、刷新与设置卡的测试缺口 |
+| [CAN-220](CAN-220-hygiene-followups.md) | P3 | 卫生 | fixed | 凭据名三个 N、未调用的 `--loop`、刷新与设置卡的测试缺口 |
 | [CAN-221](CAN-221-device-error-consumes-iteration.md) | P1 | 缺陷 | fixed | `error` 计入有效迭代，日志压缩会丢掉设备故障行 |
 | [CAN-222](CAN-222-kernel-pass-ignores-submission.md) | P1 | 设计 | fixed | 提交模式的完成条件尚未包含验收结果 |
 | [CAN-223](CAN-223-eight-mib-hides-device-fault.md) | P1 | 缺陷 | fixed | 超过 8 MiB 的验收日志只报告超限，设备故障标记不再出现 |
@@ -74,7 +74,7 @@
 - `agent/pre-step` 与 `agent/turn-stopping` 在本机 dsh 0.2.2-rc.2 里仍在，`PreStepDecision` 仍是 `{ kind: 'enter', messages, startsRequestSeries? }`。续轮监听器的形状没有被这次版本差直接打断。版本组合的验证任务见 CAN-218。
 - `defineTool` 仍从 `@deepseek-ai/dsh-tools` 导出，schemastery `3.19.0` 仍有 `Schema.role`。复核的 TypeScript 类型检查通过。
 - 生成物没有入库：`plugin/lib`、`node_modules`、`__pycache__`、`ref/`、`submissions/` 都在 `.gitignore` 里。`ref/season1-950PR` 约 213 个 zip、34 MB，外加 `__MACOSX`，当前未跟踪。
-- CI 存在（Ubuntu + Windows，Node 24，pnpm 11，`pnpm check` / `pnpm test` / `kb:validate` / `py_compile` / `pnpm build` / `staleBuild`）。`typescript@7.0.2` 是锁文件里的真包。两份独立 Python 测试仍未进入 CI，见 CAN-217。
+- CI 覆盖 Ubuntu、Windows、Node 24 和 pnpm 11，执行类型检查、Vitest、知识库检查、Python 语法与单测、插件构建及产物新鲜性检查。CAN-217 的脚本测试已接入。
 - 已提交文件里没有扫到私钥、`AKIA`、`ghp_`、`sk-`。`BEGIN OPENSSH` 只出现在测试夹具。
 - 默认凭据名 `CANNNESS_SSH_PASSWORD`（三个 N）在代码、测试和文档里是一致的可配置默认名。提示容易配成两个 N，所以留在 CAN-220，不单独立成「拼写错误」。
 - CHANGELOG `[Unreleased]` 已标修复的 CAN-018～CAN-026、CAN-108、CAN-109 没有整条重开。CAN-105 的符号维静默回退收窄为 CAN-206。CAN-114 仍以仓库原编号跟踪，桌面 CAN-214 只是合并记录。
@@ -93,10 +93,20 @@
 - **远端。** 使用插件自身 SSH 路径对容器预检，另在宿主机运行同一 runner 对照。容器版本元数据为 CANN 9.2.1，NPU 型号为 Ascend 910B2。完成了临时编译和历史 CSV 回放。本轮未启动新的 NPU 计算或提交验收。
 - **留待后续验证。** CAN-202 的环境变量差异是否影响实际算子。CAN-204 两种默认构建路径对同一算子的正确性和性能是否产生可归因的差异。CAN-223 真机日志触及 8 MiB 上限的频率。CAN-218 与本机 harness 的完整安装和运行兼容性。
 
-## 修复后验证
+## 2026-11-27 修复后验证
 
 - Vitest 全量 361 项通过、2 项跳过，共 39 套。Windows 环境下独立 Python 测试 13 项通过、2 项跳过，runner 诊断 28 项通过。
 - Host 和 Client TypeScript 类型检查、知识库 20 条校验、插件构建与契约新鲜性检查均通过。
 - 新构建插件通过已钉扎主机密钥的 SSH 转发完成真实容器预检。容器工具链为 CANN 9.2.1，宿主机直接预检显示另一套工具链。容器原始环境的 SoC 不一致告警已远端复验。
 - 当前 runner 从历史 profiler CSV 重放得到 1653.454 µs。提交验证的 8 MiB + 1 字节日志仍保持输出上限，同时保留设备故障分类。
 - CAN-204 还需同一算子的真机对照。CAN-220 还需设置卡实际渲染测试。CAN-214 继续由原 CAN-114 跟踪。
+
+## 2026-11-30 复核收尾
+
+- 预检区分已配置的 SSH 拓扑和实际检测到的容器运行环境。设置卡补齐读取根、目标对比与默认密码引用提示。
+- 评测回收保留历史报告路径，回收已退出的失败、超时及探针包体。使用 20022 转发，在容器临时目录验证回收和互斥锁。
+- CANN 9.2.1 内编译并链接了同一最小算子的 950 与 910B2 评测包，未启动 NPU 计算。950 真卡和两条构建路径的运行对照仍待验证。
+- GitHub Actions 两个系统的测试失败都涉及预检夹具引用宿主系统 `printf --version`。固定了夹具的版本输出，限制了测试并发，并给会调用外部进程的测试留出时限。 [失败运行记录](https://github.com/Hanerson/CANNESS/actions/runs/46011897983)
+- Windows CI 参数下，Vitest 39 套共 382 项通过、2 项跳过。Python 单测 14 项通过、3 项跳过，runner 诊断 30 项通过。容器中 5 项 Linux 回收测试全部通过。CSV 回放均值仍为 1653.454 µs。
+- WSL Ubuntu 的预检测试通过。修正 Python 虚拟环境夹具的纯 Python 安装目录查找后，Linux Python 单测 17 项、runner 诊断 30 项均通过。WSL 全量 Vitest 受本机缺少 `zip`、GCC 11 的 `_Float16` 支持限制，GitHub Actions 仍待在本轮改动推送后复验。
+- 发布包版本调整为 0.6.0，旧 profile、超时预算、可选层和符号维的升级步骤见 [迁移说明](../../../contracts/0.6.0-migration.md)。

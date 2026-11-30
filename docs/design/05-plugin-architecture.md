@@ -6,7 +6,7 @@ CANNESS 以 `dsh-canness` bundle 接入 DeepSeek Harness。dsh 提供会话、�
 
 - `canness` 挂载 Web 设置卡。
 - `canness-knowledge` 根据任务条件检索知识库。条目携带适用范围与证据引用，详见[知识库设计](06-knowledge-base.md)。
-- `canness-generator` 负责规格、四层源码、构建契约和 CANNBench 出包。
+- `canness-generator` 负责规格、kernel 与可选的 host、API、plugin 源码、构建契约和 CANNBench 出包。
 - `canness-eval` 负责本地包检查、远端工具链检查、SSH 评测和诊断文件下载。
 - `canness-loop` 监听 dsh 的 `agent/pre-step` 和 `agent/turn-stopping`，将适当的诊断带入所属会话并决定是否续轮。
 - `canness-remote` 在 dsh 的 `webServer` 上注册 TCP 探测和 CANNLab 连接路由。路由先校验请求来源与宿主会话凭据，再处理请求。

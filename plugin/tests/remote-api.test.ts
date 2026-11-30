@@ -18,7 +18,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import {
   apply, CANNLAB_CONNECT_PATH, CANNLAB_DISCONNECT_PATH, CANNLAB_STATUS_PATH, PROBE_PATH, Config,
+  TARGET_REVIEW_PATH,
 } from '../src/remote-api.js'
+import { clearPendingTargetReview, setPendingTargetReview } from '../src/target-review.js'
 import * as connectApi from '../src/cannlab/connect.js'
 import type { CannlabFrame } from '../src/cannlab/types.js'
 
@@ -37,6 +39,7 @@ interface Route {
 /** A composition that answers the four services `apply` reads. */
 function fakeComposition(options: {
   reject?: boolean
+  noConnection?: boolean
   credentials?: { resolve(ref: string): Promise<{ value: string } | undefined>, set(): Promise<void>, unset(): Promise<void> }
   webServer?: { register(route: Route): () => void }
 } = {}) {
@@ -55,7 +58,7 @@ function fakeComposition(options: {
     effect(fn: () => unknown) { return fn() },
     get(name: string) {
       if (name === 'webServer') return webServer
-      if (name === 'connection') {
+      if (name === 'connection' && !options.noConnection) {
         return { requestRejection: () => options.reject === true ? 401 : undefined }
       }
       if (name === 'credentials') return options.credentials
@@ -132,6 +135,38 @@ describe('trust fence', () => {
       await server.close()
     }
   })
+})
+
+it('returns only the pending target review for the requested endpoint after checking authentication', async () => {
+  const endpoint = 'review-npu:22'
+  const review = {
+    approvalId: 'canness-' + 'a'.repeat(24), operator: 'LogSoftmax',
+    declared: { soc: 'Ascend910B2', archFamily: 'ascend910b', npuArch: 'dav-2201' },
+    detected: null, detectedSoc: 'Unknown SoC',
+  } as const
+  setPendingTargetReview(endpoint, review)
+  const request = async (givenEndpoint: unknown, security?: { reject?: boolean; noConnection?: boolean }) => {
+    const { ctx, routes } = fakeComposition(security)
+    apply(ctx, config)
+    const response = { statusCode: 200, setHeader() {}, end: vi.fn() }
+    const body = Buffer.from(JSON.stringify({ endpoint: givenEndpoint }))
+    const req = Object.assign(Readable.from([body]), { method: 'POST', headers: { 'content-type': 'application/json' } })
+    await routes.find(route => route.path === TARGET_REVIEW_PATH)!.handler(req, response)
+    return response
+  }
+  try {
+    expect((await request(endpoint, { reject: true })).statusCode).toBe(401)
+    expect((await request(endpoint, { noConnection: true })).statusCode).toBe(401)
+    expect((await request(null)).statusCode).toBe(400)
+    expect((await request('another-npu:22')).end).toHaveBeenCalledWith('null')
+    expect((await request(endpoint)).end).toHaveBeenCalledWith(JSON.stringify(review))
+    clearPendingTargetReview(endpoint, 'other-approval')
+    expect((await request(endpoint)).end).toHaveBeenCalledWith(JSON.stringify(review))
+    clearPendingTargetReview(endpoint, review.approvalId)
+    expect((await request(endpoint)).end).toHaveBeenCalledWith('null')
+  } finally {
+    clearPendingTargetReview(endpoint, review.approvalId)
+  }
 })
 
 describe('probe route', () => {

@@ -63,3 +63,5 @@ CAN-202、[部署记录](NOTE-remote-deployment.md)。
 ## 处置和验证
 
 预检单列 CANN 版本、编译器版本和工具链根，保留实际 SSH 端点。宿主机和容器均已远端复验。手工转发拓扑见部署说明。 [修复前预检](evidence/preflight.json) [修复后预检](evidence/preflight-after.json)
+
+2026-11-30，预检新增 SSH 拓扑、主机密钥校验策略与运行环境字段。通过本地 20022 转发复验，容器标记为 `container`，工具链为 CANN 9.2.1，探测设备为 Ascend910B2。 [本轮预检摘录](evidence/preflight-2026-11-30.json)

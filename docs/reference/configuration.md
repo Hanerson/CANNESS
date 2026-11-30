@@ -10,15 +10,25 @@ bundle 配置以 [cordis.patch.yml](../../plugin/cordis.patch.yml) 与各插件�
 ## 远端评测
 
 - `host`、`port`、`username` 指定 SSH 端点。bundle 默认主机和用户名为空，端口为 `22`。
+- 同时有宿主机与容器时，分别检查两个端点。如宿主机直连为 `<host>:22`，容器走本地 SSH 转发时填
+  `host: 127.0.0.1` 和 `port: 20022`。在 profile 用 `sshTopology: direct` 或
+  `sshTopology: forwarded` 标明所选路径。CANNLab 托管转发会自动标明 `forwarded`。
+  用 `preflight_evaluation({ remote: true })` 核对端点、容器标记和工具链版本。
 - `privateKeyPath` 默认空。配置私钥时优先使用私钥，否则从 `passwordEnv` 指定的 dsh 凭据引用解析密码。默认引用为 `CANNNESS_SSH_PASSWORD`。
 - 直接 SSH 和手工转发默认需要 `hostFingerprint`，填写通过受信任渠道取得的 OpenSSH `SHA256:…` 主机密钥指纹。旧配置确实需要临时放行时，可显式设置 `allowUnpinnedSsh: true`。通过设置卡创建的 CANNLab 托管转发沿用其连接方式。
-- `targetApproval` 是用户在设置卡中保存的目标确认编号。核对 `submit_spec` 返回的声明目标与探测硬件后再保存。清空编号会撤销后续提交的确认。
+- `targetApproval` 是用户在设置卡中保存的目标确认编号。提交规格收到确认请求后，在设置卡刷新声明和探测对比，
+  核对后将编号填入并保存。编号绑定工作区、会话、SSH 端点、目标声明与探测结果，换会话或改目标后重新确认。
+  清空编号会撤销后续提交的确认。Host 重启后可用工具输出中的编号，也可重新提交规格刷新对比。
 - `inbox`、`outbox` 采用 bundle 的 `/tmp/canness-a/inbox` 与 `/tmp/canness-a/outbox`，可改为账号可写的远端绝对路径。
 - `timeoutSec` 默认 `1800` 秒，runner 在自检、构建、运行和 profiler 阶段共用该预算，远端外层给结束与写报告留出余量。提交验收也从配置读取时限，通过独立的 `--timeout-sec` 执行。`pollIntervalMs` 默认 `2000` 毫秒。
 - `setEnv` 默认空，由 runner 探测 CANN 环境脚本。多套工具链可用显式路径固定版本。
 - `device` 可指定一个远端设备编号，例如 `"7"`。`deviceLock` 可指定同一设备使用的远端共享锁路径。留空时读取远端 `CANNESS_ASCEND_VISIBLE_DEVICES` 和 `CANNESS_DAVINCI_LOCK`，再回退到设备 7 或所选设备对应的 `/tmp/canness/davinci<ID>.lock`。正式评测、提交验收和独立探针使用同一组设置。
-- `readRoots` 默认放行 CANN 安装树 `/usr/local/Ascend`，并从 `setEnv` 推导它所属的工具链根目录，因此知识库让你读 toolkit 头文件、示例或 profiler CSV 时不再需要额外配置；路径仍会规范化并拒绝符号链接逃逸，`/` 永远不放行。
-- `retainAttempts` 默认保留最近 8 个已完成的尝试，正式评测按 generation 计算，提交验收按 inbox 计算。`0` 禁用回收。没有完整结果文件的目录保留供排查，已完成且超出保留范围的目录和其远端路径会到期。
+- `readRoots` 默认放行 `/usr/local/Ascend`，可在设置卡编辑 JSON 数组。`[]` 表示清空这一配置项。
+  从显式 `setEnv` 可推导版本目录或脚本所在目录。读取更高层的兄弟目录时，还会在远端向上查找最近的
+  `bin/bisheng` 或 `version.info` 以确认安装根。读取时检查规范路径和符号链接边界，`/` 永远不放行。
+- `retainAttempts` 默认保留各 generation 最近 8 份成功评测包体，保留远端评测报告、日志和 `resultsPath`。
+  已退出的失败、超时及探针尝试会清理包体。带有可验证标记的未完成任务在超过 24 小时且已释放运行锁后可回收。
+  提交验收按 inbox 回收超出限额的已完成目录。`0` 禁用回收。
 - `canness-knowledge.workspace` 仅在搜索本地探针记录时使用。若评测插件显式覆盖了工作区，知识库插件也应指向同一目录。
 
 ## 迭代预算与停机

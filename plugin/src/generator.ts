@@ -13,6 +13,7 @@ import { emptyState } from './policy.js'
 import { compareTargetPlatform, parseSpec } from './spec.js'
 import { saveState, writeStateJson } from './state-file.js'
 import { assertTaskOwnership, claimTaskOwnership, taskSessionId } from './task-ownership.js'
+import { clearPendingTargetReview, setPendingTargetReview } from './target-review.js'
 import { automaticExportCompatibility, exportSubmission } from './submission.js'
 import { resolveWorkspace, statePath, targetApprovalServiceName, type TargetApprovalSnapshot } from './workspace.js'
 
@@ -101,9 +102,13 @@ export function apply(ctx: Context, config: Config): void {
         const carriedApproval = sameDeclaration && confirmation?.confirmed === true && confirmation.approvalId === approvalId
         if (settings?.approval !== approvalId || (!carriedApproval && args.confirm_target !== true)) {
           writeStateJson(reviewPath, { detectedSoc: target.detectedSoc })
-          return { ...target, approvalId, hint: `${target.hint} Save this approval ID in Settings → CANNESS → Target approval before retrying.` }
+          setPendingTargetReview(settings?.endpoint, {
+            approvalId, operator: spec.operator_name, declared: target.declared, detected: target.detected, detectedSoc: target.detectedSoc,
+          })
+          return { ...target, approvalId, hint: `${target.hint} Refresh the comparison in Settings → CANNESS → Target approval, or enter this ID there, then save before retrying.` }
         }
         writeStateJson(reviewPath, { detectedSoc: target.detectedSoc })
+        clearPendingTargetReview(settings?.endpoint, approvalId)
         spec.target_platform.confirmation = { confirmed: true, detectedSoc: target.detectedSoc, approvalId }
       } else if (detectedSoc !== undefined) {
         spec.target_platform.confirmation = { confirmed: false, detectedSoc: target.detectedSoc }

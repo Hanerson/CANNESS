@@ -43,6 +43,7 @@ export interface Config {
   privateKeyPath: Volatile<string>
   hostFingerprint?: Volatile<string>
   allowUnpinnedSsh?: Volatile<boolean>
+  sshTopology?: Volatile<string>
   targetApproval?: Volatile<string>
   passwordEnv: Volatile<string>
   inbox: Volatile<string>
@@ -77,6 +78,7 @@ export const Config = z.object({
   privateKeyPath: z.string().required().volatile(),
   hostFingerprint: z.string().default('').volatile(),
   allowUnpinnedSsh: z.boolean().default(false).volatile(),
+  sshTopology: z.union([z.const('unknown'), z.const('direct'), z.const('forwarded')]).default('unknown').volatile(),
   targetApproval: z.string().default('').volatile(),
   passwordEnv: z.string().role('credential-ref').default('CANNNESS_SSH_PASSWORD').volatile(),
   inbox: z.string().required().volatile(),
@@ -143,7 +145,8 @@ function snapshot(config: Config) {
     privateKeyPath: config.privateKeyPath.get(),
     hostFingerprint: config.hostFingerprint?.get?.().trim() ?? '',
     allowUnpinnedSsh: config.allowUnpinnedSsh?.get?.() === true,
-    passwordEnv: config.passwordEnv.get(),
+    sshTopology: config.sshTopology?.get?.() ?? 'unknown',
+    passwordEnv: config.passwordEnv.get().trim() || 'CANNNESS_SSH_PASSWORD',
     inbox: config.inbox.get(),
     outbox: config.outbox.get(),
     timeoutSec: config.timeoutSec.get(),
@@ -226,10 +229,12 @@ async function openEvaluationRemote(
   } catch (error) {
     return { summary: `ssh credentials could not be read for ${endpoint}: ${errorMessage(error)}. Check Settings → CANNESS.` }
   }
-  if (auth.privateKey === undefined && auth.password === undefined) return { summary: 'ssh credentials missing' }
+  if (auth.privateKey === undefined && auth.password === undefined) {
+    return { summary: `ssh credentials missing: configure a private key or store a password under ${cfg.passwordEnv} (default CANNNESS_SSH_PASSWORD) in Settings → CANNESS.` }
+  }
   const managedTunnel = tunnel.matches(cfg.host, cfg.port)
   if (!managedTunnel && !cfg.hostFingerprint && !cfg.allowUnpinnedSsh) {
-    return { summary: `SSH endpoint ${endpoint} needs a trusted hostFingerprint. Set it in Settings → CANNESS before connecting.` }
+    return { summary: `SSH endpoint ${endpoint} needs a trusted hostFingerprint. Verify the fingerprint with the administrator or an existing trusted known_hosts entry before saving it in Settings → CANNESS.` }
   }
   if (managedTunnel) {
     const health = await tunnel.health().catch(() => 'down' as const)
@@ -338,6 +343,16 @@ function toolkitRoots(setEnv: string): string[] {
   parts.pop()
   const versioned = parts.findLastIndex(part => /^cann-\d+(?:\.\d+)+(?:[-._][a-z0-9._-]+)?$/iu.test(part))
   return ['/' + parts.slice(0, versioned === -1 ? parts.length : versioned + 1).join('/')]
+}
+
+/** Only inspect ancestors of the explicitly configured script. A nearby
+ * toolkit marker bounds the inferred root even if a higher ancestor has one. */
+function toolkitCandidates(setEnv: string): string[] {
+  const fallback = toolkitRoots(setEnv)[0]
+  if (!fallback || fallback !== posix.dirname(posix.normalize(setEnv))) return []
+  const roots = []
+  for (let root = fallback; root.split('/').length >= 4; root = posix.dirname(root)) roots.push(root)
+  return roots
 }
 
 /** Remote reads are restricted to the outbox, known generation inboxes and read roots. */
@@ -504,11 +519,15 @@ export function apply(
   dial?: TcpDial,
   tunnel: TunnelProbe = defaultTunnelProbe,
 ): void {
-  ctx.provide?.(policyServiceName(config.workspace), () => policyOf(config))
-  ctx.provide?.(targetApprovalServiceName(config.workspace), (): TargetApprovalSnapshot => ({
-    approval: config.targetApproval?.get?.().trim() ?? '',
-    endpoint: `${config.host.get()}:${config.port.get()}`,
-  }))
+  const policyService = policyServiceName(config.workspace)
+  const approvalService = targetApprovalServiceName(config.workspace)
+  if (ctx.get?.(policyService, false) === undefined) ctx.provide?.(policyService, () => policyOf(config))
+  if (ctx.get?.(approvalService, false) === undefined) {
+    ctx.provide?.(approvalService, (): TargetApprovalSnapshot => ({
+      approval: config.targetApproval?.get?.().trim() ?? '',
+      endpoint: `${config.host.get()}:${config.port.get()}`,
+    }))
+  }
   if (dial === undefined) registerProbeCommand(ctx)
   else registerProbeCommand(ctx, dial)
   async function validateExportedSubmission(prepared: ReturnType<typeof prepareSubmission>, cfg: ReturnType<typeof snapshot>): Promise<JsonValue> {
@@ -933,20 +952,26 @@ export function apply(
       const connection = await openEvaluationRemote(ctx, connect, cfg, tunnel)
       const endpoint = `${cfg.host}:${cfg.port}`
       const quota = 'Check available quota in the CANNLab console if using a CANNLab environment.'
+      const managed = tunnel.matches(cfg.host, cfg.port)
+      const connectionFacts = {
+        endpoint, quota, topology: managed ? 'forwarded' : cfg.sshTopology,
+        hostKeyPolicy: cfg.hostFingerprint ? 'pinned' : managed ? 'managed-tunnel' : cfg.allowUnpinnedSsh ? 'explicit-unpinned' : 'pin-required',
+        hostFingerprint: cfg.hostFingerprint || null,
+      }
       if ('summary' in connection) {
-        return { ...base, remote: { endpoint, ssh: 'unavailable', summary: connection.summary, quota } }
+        return { ...base, remote: { ...connectionFacts, ssh: 'unavailable', summary: connection.summary } }
       }
       const { files } = connection
       try {
         const cann = await preflightToolchain(files, cfg.setEnv, cfg.device, cfg.deviceLock)
         const detectedSoc = cann && typeof cann === 'object' && !Array.isArray(cann) && typeof cann.detectedSoc === 'string'
           ? cann.detectedSoc : undefined
-        const remote: Record<string, JsonValue> = { endpoint, ssh: 'connected', cann, quota }
+        const remote: Record<string, JsonValue> = { ...connectionFacts, ssh: 'connected', cann }
         if (state.spec) remote.target = targetComparison(state.spec.target_platform, detectedSoc)
         if (selected) remote.submissionTarget = targetComparison({ chip: selected.soc }, detectedSoc)
         return { ...base, remote }
       } catch (error) {
-        return { ...base, remote: { endpoint, ssh: 'connected', cann: { ready: false, error: errorMessage(error) }, quota } }
+        return { ...base, remote: { ...connectionFacts, ssh: 'connected', cann: { ready: false, error: errorMessage(error) } } }
       } finally {
         await files.close().catch(() => {})
       }
@@ -991,7 +1016,10 @@ export function apply(
         const path = join(workspace, dir)
         return existsSync(path) ? readdirSync(path, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name) : []
       })
-      if (!remoteTargetAllowed(args.remotePath, cfg.outbox, cfg.inbox, state.generationId, cfg.readRoots, known)) {
+      const allowed = (readRoots: readonly string[]) =>
+        remoteTargetAllowed(args.remotePath, cfg.outbox, cfg.inbox, state.generationId, readRoots, known)
+      const candidates = allowed(cfg.readRoots) ? [] : toolkitCandidates(cfg.setEnv)
+      if (!allowed([...cfg.readRoots, ...candidates])) {
         throw new Error('remotePath is outside the allowed remote directories (outbox and inbox/<generationId>)')
       }
       const connection = await openEvaluationRemote(ctx, connect, cfg, tunnel)
@@ -1000,6 +1028,15 @@ export function apply(
       const roots = [cfg.outbox, ...[state.generationId, ...known].filter((id): id is string => id !== null && /^gen-[A-Za-z0-9-]+$/.test(id)).map(id => posix.join(cfg.inbox, id)), ...cfg.readRoots]
       const body = await (async () => {
         if (!files.readFileWithin) throw new Error('remote transport does not support confined reads')
+        if (candidates.length) {
+          for (const root of candidates) {
+            if (!(await files.stat(posix.join(root, 'bin/bisheng')))?.isFile
+              && !(await files.stat(posix.join(root, 'version.info')))?.isFile) continue
+            if (allowed([root])) roots.push(root)
+            break
+          }
+          if (!allowed(roots)) throw new Error('remotePath is outside the allowed remote directories (no matching toolkit root)')
+        }
         return files.readFileWithin(args.remotePath, roots, 8 * 1024 * 1024)
       })().finally(() => files.close().catch(() => {}))
       if (body === null) throw new Error(`remote file not found: ${args.remotePath}`)
@@ -1041,6 +1078,7 @@ export function apply(
       try {
         const probe = await runIntrinsicProbe({
           files: connection.files, inbox: cfg.inbox, outbox: cfg.outbox, setEnv: cfg.setEnv,
+          retainAttempts: cfg.retainAttempts,
           device: cfg.device, deviceLock: cfg.deviceLock, timeoutMs: cfg.timeoutSec * 1000, intervalMs: cfg.pollIntervalMs,
         }, { kernel: args.kernel, golden: args.golden, spec })
         const knowledgePath = note && probe.report.status === 'pass' && probe.report.correctness.ok

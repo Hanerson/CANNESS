@@ -102,6 +102,7 @@ test('direct SSH requires a trusted pin unless the user explicitly allows unpinn
   evalPlugin.apply(ctx as never, evalConfig(pkg.workspace, {
     privateKeyPath: vol(keyFile(pkg.workspace)), allowUnpinnedSsh: vol(false),
     hostFingerprint: { get: () => fingerprint },
+    sshTopology: vol('forwarded'),
   }), async opts => { dialed.push(opts.hostFingerprint); return remote })
   const check = ctx.toolsRegistered.find(tool => tool.name === 'preflight_evaluation')!
   await expect(check.execute({ remote: true })).resolves.toMatchObject({
@@ -109,8 +110,28 @@ test('direct SSH requires a trusted pin unless the user explicitly allows unpinn
   })
   expect(dialed).toEqual([])
   fingerprint = 'SHA256:' + 'A'.repeat(43)
-  await expect(check.execute({ remote: true })).resolves.toMatchObject({ remote: { ssh: 'connected' } })
+  await expect(check.execute({ remote: true })).resolves.toMatchObject({
+    remote: { ssh: 'connected', topology: 'forwarded', hostKeyPolicy: 'pinned', hostFingerprint: fingerprint },
+  })
   expect(dialed).toEqual([fingerprint])
+})
+
+test('mounting another eval instance for the same workspace reuses the shared services', () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'canness-plugin-'))
+  const services = new Map<string, unknown>()
+  const ctx = {
+    ...fakeCtx(),
+    get: (name: string) => services.get(name),
+    provide(name: string, value: unknown) {
+      if (services.has(name)) throw new Error(`duplicate service ${name}`)
+      services.set(name, value)
+    },
+  }
+  evalPlugin.apply(ctx as never, evalConfig(workspace))
+  const first = [...services.values()]
+  evalPlugin.apply(ctx as never, evalConfig(workspace))
+  expect(first).toHaveLength(2)
+  expect([...services.values()]).toEqual(first)
 })
 
 test('submit_spec rejects the first missing field and writes no state', async () => {
@@ -661,7 +682,7 @@ test('both credentials missing reports ssh credentials missing without connectin
   evalPlugin.apply(ctx as never, evalConfig(pkg.workspace, { privateKeyPath: vol('') }),
     async () => { connected = true; throw new Error('connected') })
   const value = await ctx.toolsRegistered[0]!.execute({})
-  expect(value).toMatchObject({ status: 'error', summary: 'ssh credentials missing' })
+  expect(value).toMatchObject({ status: 'error', summary: expect.stringContaining('CANNNESS_SSH_PASSWORD') })
   expect(connected).toBe(false)
 })
 
@@ -671,7 +692,7 @@ test('an absent credentials service degrades to the missing-credentials report',
   evalPlugin.apply(ctx as never, evalConfig(pkg.workspace, { privateKeyPath: vol('') }),
     async () => { throw new Error('connected') })
   const value = await ctx.toolsRegistered[0]!.execute({})
-  expect(value).toMatchObject({ status: 'error', summary: 'ssh credentials missing' })
+  expect(value).toMatchObject({ status: 'error', summary: expect.stringContaining('ssh credentials missing') })
 })
 
 test('a connect failure becomes an error report carrying the reason', async () => {
@@ -931,6 +952,24 @@ test.each(['8.0.1', '9.2.1'])('toolkit %s derives a narrow read root from a nest
   const fetch = ctx.toolsRegistered.find(tool => tool.name === 'fetch_remote_file')!
   await expect(fetch.execute({ remotePath: header })).resolves.toMatchObject({ bytes: 6 })
   await expect(fetch.execute({ remotePath: '/opt/vendor/another-install/secret' })).rejects.toThrow(/allowed/)
+})
+
+test.each(['bin/bisheng', 'version.info'])('discovers toolkit ancestors by %s as a sibling of the configured script', async marker => {
+  const pkg = readyPackage()
+  const remote = new MemoryRemote()
+  const toolkit = '/opt/vendor/ascend-toolkit/latest'
+  const header = `${toolkit}/include/kernel.h`
+  remote.files.set(header, Buffer.from('header'))
+  const ctx = fakeCtx()
+  evalPlugin.apply(ctx as never, evalConfig(pkg.workspace, {
+    privateKeyPath: vol(keyFile(pkg.workspace)), setEnv: vol(`${toolkit}/runtime/env/set_env.sh`), readRoots: vol([]),
+  }), async () => remote)
+  const fetch = ctx.toolsRegistered.find(tool => tool.name === 'fetch_remote_file')!
+  await expect(fetch.execute({ remotePath: header })).rejects.toThrow(/no matching toolkit root/)
+  remote.files.set(`${toolkit}/${marker}`, Buffer.from('toolchain marker'))
+  remote.files.set('/opt/vendor/ascend-toolkit/version.info', Buffer.from('another marker'))
+  await expect(fetch.execute({ remotePath: header })).resolves.toMatchObject({ bytes: 6 })
+  await expect(fetch.execute({ remotePath: '/opt/vendor/ascend-toolkit/other/secret' })).rejects.toThrow(/allowed/)
 })
 
 test('turn-stopping steers once per owed retry, and only for the owning session', async () => {

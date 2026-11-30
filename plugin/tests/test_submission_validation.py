@@ -194,9 +194,12 @@ class ValidationTests(unittest.TestCase):
             env = venv.EnvBuilder(with_pip=False).ensure_directories(root / 'venv')
             venv.EnvBuilder(with_pip=False).create(root / 'venv')
             python = Path(env.env_exe)
-            site = Path(subprocess.check_output([str(python), '-c', 'import site; print(site.getsitepackages()[-1])'], text=True).strip())
+            site = Path(subprocess.check_output(
+                [str(python), '-c', 'import sysconfig; print(sysconfig.get_path("purelib"))'],
+                text=True,
+            ).strip())
             package = site / 'cann_bench'
-            package.mkdir()
+            package.mkdir(parents=True)
             (package / '__init__.py').write_text(
                 'class UnsupportedConfiguration(ValueError):\n    pass\n'
                 'def scan(input, dim):\n'
