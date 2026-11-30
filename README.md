@@ -1,14 +1,41 @@
 # CANNESS
 
-[English](README.en.md) · [文档索引](docs/README.md) · [更新日志](CHANGELOG.md) · [CI](https://github.com/Hanerson/CANNESS/actions/workflows/ci.yml)
+[English](README.en.md) · [文档索引](docs/README.md) · [更新日志](CHANGELOG.md) · [0.6.0 升级说明](docs/contracts/0.6.0-migration.md)
 
-CANNESS 是面向昇腾 CANN 算子开发的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（dsh）插件。它把算子规格、kernel 实现、测试包、远端 NPU 评测和按预算迭代连成一条工作流，并可将符合当前导出契约的算子打包为 CANNBench 提交工程。
+![CI](https://github.com/Hanerson/CANNESS/actions/workflows/ci.yml/badge.svg)
+![version](https://img.shields.io/badge/version-0.6.0-blue)
+![license](https://img.shields.io/badge/license-MIT-green)
+![node](https://img.shields.io/badge/node-%E2%89%A524.9-brightgreen)
 
-## 快速开始
+CANNESS 是面向昇腾 CANN 算子开发的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（dsh）插件。
+它把「算子规格 → kernel → 可复现测试包 → 远端 NPU 评测 → 预算内迭代 → CANNBench 提交」连成一条可审计的闭环：
+每个结论都能追溯到源码、包指纹和远端报告，而不是散落在一次性脚本里的日志。
 
-插件包版本为 `0.6.0`。本地需要 Node.js ≥ 24.9、pnpm 11 和 dsh 0.2.x。知识检索、打包、导出和本地预检可以离线运行，模型调用由 dsh 配置决定。真机评测需要可通过 SSH 访问的 Linux 昇腾 NPU 环境，也可通过 CANNLab 隧道连接。
+## 核心能力
 
-在已安装 dsh 的终端运行：
+| 能力 | 说明 |
+|---|---|
+| 规格与目标硬件 | `submit_spec` 声明张量契约、属性、性能目标与目标硬件（`pinned` / `portable`）。探测型号与声明不一致时先返回 `declared`/`detected`，由用户确认后才创建 generation。 |
+| 本地预检 | `preflight_evaluation` 校验包指纹、编译真实 `golden.h` 并与独立参考比对、按 dtype 变体做 kernel 语法检查。不占用远端、不消耗评测预算。 |
+| 打包与来源 | `build_test_package` 生成构建契约 v1、`manifest.json`、`run_once.sh`、`config.json` 与来源记录；`sha256` 可对照源文件核验。`lib/` 过期时导出与评测直接拒绝。 |
+| 远端评测 | `run_evaluation` 通过 SSH 上传测试包，在目标机编译、跑精度、采真实 `msprof`。支持设备锁、共享超时预算、断线续跑、同包结果复用和 `compile_only` 诊断。 |
+| 迭代控制 | 按预算与停机策略推进（有效迭代、编译重试、停滞检测、超时次数）；续轮只在评测归属的会话内发生，验收结果可选择计入完成条件。 |
+| 提交物验收 | `validate_submission` 构建 wheel、在隔离环境安装、调用公开接口，并按 `cases_file` 逐 case 回归，报告收敛为 `validated`/`partial`/`unsupported`/`blocked`/`failed`。 |
+| CANNBench 导出 | `export_submission` 生成 `direct_launch` 源工程、ZIP 与 `provenance.json`；导出前按评分规则自检（host 拷贝预算、拷贝顺序、tiling 生命周期、编码与签名）。 |
+| 知识库 | `kb_search` 按算子、关键词、硬件、dtype、布局检索带适用条件与证据等级的结构化条目；`probe_run` 的实测结论可回写为独立条目。 |
+| 设置与连接 | Web 设置卡统一配置 SSH 或 CANNLab 云端环境、主机密钥指纹、设备与锁、远端目录、超时与预算；密码走 dsh 凭据存储，不写入配置。 |
+
+## 环境要求
+
+| 位置 | 需要 |
+|---|---|
+| 本地 | Node.js ≥ 24.9、pnpm 11、dsh 0.2.x |
+| 目标 NPU | Linux 昇腾环境，含 Bash、Python 3、`tar`、`base64`，以及带 `bisheng` 与 `msprof` 的 CANN |
+| 可选 | CANNLab 云端环境（浏览器授权 + 官方 Dev Space 转发 helper 建立本地 SSH 隧道） |
+
+知识检索、打包、导出和本地预检离线可用；模型调用由 dsh 配置决定；真机评测需要一条可达的 SSH 端点。
+
+## 安装
 
 ```bash
 git clone https://github.com/Hanerson/CANNESS.git
@@ -21,55 +48,86 @@ dsh plugin --profile canness-web add "/absolute/path/to/CANNESS/plugin"
 dsh --profile canness-web
 ```
 
-把安装路径换成实际绝对路径。Web 界面打开后，在 **设置 → CANNESS** 配置 SSH 或连接 CANNLab。默认使用插件包内的知识库；自定义语料可按[安装与配置指南](docs/guides/setup.md)设置路径。
+把安装路径换成实际的绝对路径。启动后进入 **设置 → CANNESS**：
 
-可以先在会话中请求「调用 `kb_search` 查询 Exp」，验证插件已加载。测试包生成后，先运行 `preflight_evaluation()` 校验本地包，再按需通过 `preflight_evaluation({ remote: true })` 检查远端工具链。
+- **直接 SSH**：填主机、端口、用户名与认证方式，并填写经独立核验的 OpenSSH SHA256 主机密钥指纹（`hostFingerprint`）。直连与手工转发默认必须固定指纹，错钥会拒绝连接并同时显示期望与收到的指纹。
+- **CANNLab**：在连接页完成浏览器授权，选择环境后由插件建立本地转发；主机密钥按托管转发方式处理。
+- **远端目录与设备**：设置 `inbox`、`outbox`、`device` 与 `deviceLock`。临时目录会收到持久性提示，跨环境重启需改用持久路径。
 
-## 开发工作流
+默认使用插件包内的知识库，自定义语料可在 profile 指定绝对路径。完整步骤见[安装与配置](docs/guides/setup.md)，从旧版本升级见[0.6.0 升级说明](docs/contracts/0.6.0-migration.md)。
 
-1. **提交规格并查资料。** 用 `submit_spec` 声明输入输出、**目标硬件**与性能目标。目标硬件写 `arch_family`
-   或用 910B/A3/950 的短名/部件名；探测到的型号只作为建议，与声明不一致时 `submit_spec` 会先返回比较结果，
-   由你确认后再传 `confirm_target: true` 创建 generation。可移植场景显式声明 `mode: "portable"`。
-   用 `kb_search` 按算子、关键词、硬件、dtype 和布局获取带来源的知识条目。
-2. **生成与打包。** 用 `write_operator` 写入 kernel，并可附上用于记录的 host、API 和插件源码。通过 `write_package_file` 填写精度参考 `golden.h`，再用 `build_test_package` 生成可在目标机运行的测试包。需要声明能力边界时用 `spec.support` 写 dtype × 属性矩阵与对齐要求，导出时会生成守卫。
-3. **评测与迭代。** `run_evaluation` 通过 SSH 调用远端 runner，编译算子，检查精度并读取真实 `msprof` 采样。连接中断后可在同一工作区重试。达到停机条件时结束迭代，自动续轮只针对本次评测所属会话。目标机上的方言与参数会写进 `dist/build-env.txt`，kernel 打印 `CANNESS_TILING_REPORT` 后报告会给出每 block 的调用预算。
-4. **导出与验收。** 用 `export_submission` 生成 CANNBench `direct_launch` 源工程、ZIP 和来源记录（可用 `build_script` 覆盖构建脚本、`target_soc` 选目标微架构）。在目标环境构建 wheel，再用对应版本的官方任务评测器验证；`validate_submission({ cases_file })` 可按官方 cases 逐条回归，`run_evaluation({ submission })` 会把验收并进同一份报告。
+## 工作流
 
-dsh 负责模型调用、会话、工具调度和凭据。CANNESS 定义算子契约、工作区、评测与停止规则。远端执行器负责生成编译、精度和性能证据。详见[架构设计](docs/design/05-plugin-architecture.md)和[工具参考](docs/reference/tools.md)。
+1. **声明规格。** `submit_spec` 定义输入输出张量、属性、精度容差、性能目标与目标硬件。目标硬件写 `arch_family`，或用 910B / A3 / 950 的短名与部件名；其余型号需显式声明可移植模式。
+2. **写 kernel 并打包。** 用 `write_operator` 写入 kernel（可附 host、API、plugin 源码作为记录），用 `write_package_file` 提供精度参考 `golden.h`，再执行 `build_test_package`。需要表达能力边界时用 `spec.support` 声明 dtype × 属性矩阵与对齐要求。
+3. **本地预检。** `preflight_evaluation` 检查包与 golden；需要核对目标机时传入 `remote: true`，查看端点、运行时环境、CANN 版本与工具链路径。
+4. **远端评测与迭代。** `run_evaluation` 上传并运行测试包，返回编译、精度、性能与诊断；未达标时按策略继续迭代，连接中断后在同一工作区重试当前包。
+5. **导出与验收。** `export_submission` 产出 CANNBench 工程；在目标环境构建 wheel 并安装后，用 `validate_submission` 或官方任务评测器验证，结果可并入同一份报告。
 
-## 当前验收范围
+## 工作原理
 
-- **Exp** 已在 NPU 上完成导出包构建、安装与官方 CANNBench `tasks-v2.1.0` 精度评测，20/20 通过。该次运行使用 `--no-perf`，官方性能评分尚待验证。
-- **ArgMax** 已在 CANNESS 构建契约下验证 20 组公开规格。官方任务评测及性能分仍是待办，当前 CANNBench 导出器要求各张量形状一致。
-- **ApplyRotaryPosEmb** 已在 910B2 上验证 fp16/fp32/bf16 × `layout` 0/1 × `half`/`interleaved` 共 14 组组合、官方 20 条 case 中 18 条逐位/1e-7 级一致；导出包经 `validate_submission` 验收为 `validated`（14/14），官方评测精度通过、kernel 1659 µs。残留 2 条 fp32+interleaved 各有 1 个元素差 1 ulp（近零抵消放大 MARE）。
-- **目标硬件** 910B 与 A3（910C）共用 `dav-2201`：同一份导出包在 A3 上用 `bash build.sh --soc=ascend910_93` 可编译出 wheel（已在 910B2 上验证同一方言与参数，A3 真机编译待回归）。
-- **远端迭代** 已有 CANNLab 连接恢复和真实 dsh 会话续轮、重复评测去重及停滞停止的验收记录。
-- **提交包验收** `validate_submission` 支持多 case（`cases_file`）与设备锁；设备故障与设备不可用分开报告。
-- **知识库** 已支持结构化条目和带条件检索。条目按证据逐步补充，编写方法见[知识库填充指南](docs/guides/knowledge-base-authoring.md)。
+- **dsh** 提供模型调用、会话、工具调度、事件与凭据存储。
+- **CANNESS** 拥有算子契约、工作区布局、打包、评测编排、预算与停止规则，以及 Web 设置卡和 CANNLab 路由。
+- **远端 runner** 只做一件事：在目标机按契约编译、执行并产生可核对的编译 / 精度 / 性能证据。
 
-验收口径和记录见[工单与待办](tickets/TODO.md)。发布版本记录见[更新日志](CHANGELOG.md)。
+工作区就是会话目录：`operators/` 保存各代源码，`packages/` 保存测试包，`submissions/` 保存导出工程，`.canness/` 保存当前状态与按代归档的结果。状态写入是原子的，换代不会覆盖上一代的报告。详见[插件架构](docs/design/05-plugin-architecture.md)。
+
+## 仓库结构
+
+```
+plugin/src            dsh 服务：规格、打包、评测、续轮、CANNLab 路由、设置卡
+plugin/remote         目标机执行的 runner 与提交验收器
+plugin/templates      构建契约、CANNBench 导出模板、本地校验模板
+plugin/knowledge_base 结构化知识条目与根笔记
+plugin/tests          Vitest 套件与远端脚本的 Python 回归
+docs/                 使用指南、参考、设计与历史归档
+tickets/              验收记录与待办
+```
+
+## 验证状态与已知限制
+
+已验证：
+
+- 端到端真机链路：导出包在目标环境构建、安装，并通过对应版本的官方任务评测器精度校验；该次运行为无性能模式，官方性能评分仍需按任务核对。
+- 构建契约在真机上完成编译与链接，多 dtype × 多属性组合的 kernel 语法检查、`golden.h` 本地比对与提交物验收（`validated`）均有记录。
+- 远端迭代能力有真机记录：连接恢复后在同一工作区续跑、会话级续轮、同包去重与停滞停止。
+- CI 在 Ubuntu 与 Windows 上执行类型检查、Vitest、Python 回归、知识库校验、构建与产物新鲜性检查。
+
+已知限制：
+
+- 自动导出要求所有输入输出张量同形状；形状变化或几何依赖输入的任务需要自定义 wrapper 与独立验收。
+- host、API、plugin 层随包保存并计入来源记录，但默认评测只编译 kernel 与通用驱动。
+- 一次评测的远端输出上限为 8 MiB；超限时保留有界前缀与故障分类，完整日志不再保留。
+- 直连与手工转发的 SSH 必须固定主机密钥；托管隧道沿用其连接方式，不在插件侧重复校验。
+- 性能数字来自目标机 `msprof` 采样，评测口径与官方评分规则需按任务版本核对。
 
 ## 本地开发
-
-在仓库根目录运行：
 
 ```bash
 cd plugin
 pnpm install --frozen-lockfile
-pnpm check
-pnpm test
-pnpm build
-pnpm kb:validate
+pnpm check        # host 与 client 类型检查
+pnpm test         # Vitest
+pnpm build        # 生成 lib/（dsh 加载的就是它）
+pnpm kb:validate  # 知识库条目校验
 ```
 
-CI 在 Ubuntu 和 Windows 上执行类型检查、测试、构建、知识库校验与远端脚本语法检查。Runner 回归测试使用本地夹具，完整测试还需要 Python、Bash 和可用的 localhost。dsh 加载 `plugin/lib/`，修改插件源码后需重新构建并重载；`build_test_package` 会报告 `staleBuild`，导出与评测在过期构建上直接拒绝。
+修改插件源码后必须重新 `pnpm build` 并重载 dsh；`build_test_package`、`export_submission` 与 `run_evaluation` 会在 `staleBuild` 时拒绝继续。远端脚本的回归用 `python -m unittest discover -s tests -p 'test_*.py'`，CI 已包含该步骤。
 
 ## 文档
 
 - [安装、profile 与连接配置](docs/guides/setup.md)
 - [远端评测与故障定位](docs/guides/remote-evaluation.md)
 - [工具与算子规格参考](docs/reference/tools.md)
-- [知识库设计](docs/design/06-knowledge-base.md)和[条目编写](docs/guides/knowledge-base-authoring.md)
-- [文档索引](docs/README.md)和[历史归档](docs/archive/README.md)
+- [配置参考](docs/reference/configuration.md)
+- [知识库设计](docs/design/06-knowledge-base.md)与[条目编写](docs/guides/knowledge-base-authoring.md)
+- [插件架构](docs/design/05-plugin-architecture.md)
+- [文档索引](docs/README.md)、[历史归档](docs/archive/README.md)、[验收记录](tickets/TODO.md)
 
-[MIT License](LICENSE)
+## 贡献与安全
+
+欢迎提交 issue 与 pull request。改动请附带可复现的验证命令；涉及远端行为的改动需说明使用的 CANN 版本与硬件。请勿在 issue、测试夹具或提交里放入真实主机地址、账号、私钥或令牌；凭据通过 dsh 凭据存储与 `hostFingerprint` 管理。
+
+## 许可
+
+[MIT](LICENSE)
