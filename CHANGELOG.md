@@ -4,7 +4,11 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-30
+
 这一轮把"目标硬件、能力边界、提交物验收"三件事从文档承诺变成插件能力，并让构建错误在导出前暴露。
+这一版还收尾了 2026-11-27 的 30 条复核问题：预检区分端点与运行环境，评测回收与结果留存补齐，
+0.6.0 的破坏性变更见[升级说明](docs/contracts/0.6.0-migration.md)。
 
 ### 新增
 
@@ -51,8 +55,21 @@
 
 ### 变更（破坏性）
 
+- **直连和手工 SSH 转发默认校验主机密钥（CAN-212）。** 升级旧 profile 时，先从管理员或已验证的
+  `known_hosts` 获取 OpenSSH SHA256 指纹，填入 `hostFingerprint`。确需临时兼容旧环境时，可显式
+  设置 `allowUnpinnedSsh: true`，拿到可信指纹后移除。
+- **`timeoutSec` 是一轮评测的共享上限（CAN-231）。** 自检、构建、运行和性能采样消耗同一预算。
+  将旧 profile 的值按四阶段耗时总和重新估算。
+- **内部运行超时消耗独立的 `timeouts` 预算（CAN-221）。** 累计两次即停止，`force` 仍受预算限制。
+  确认并纠正工具链、脚本或时限后，通过 `submit_spec({ reset: true })` 开启新的预算窗口。
+- **打包只要求 kernel 层（CAN-209）。** host、API、plugin 可作为仅供参考的源码附带。
+  消费 manifest 的脚本应按文件名读取 `layers`、`compiledLayers` 与 `documentedOnlyLayers`。
+- **打包要求具体张量形状（CAN-206）。** 旧 workspace 的 `[N]` 等符号维要先在规格中实例化，
+  再提交规格并重新生成测试包。
 - `target_platform` 现在必须可解析：写 `arch_family`，或用 910B/A3/950 的短名/部件名；其余型号必须显式
   声明 `mode: "portable"`。升级后首次 `submit_spec`/`export_submission` 可能因此被拒，按提示补声明即可。
+
+完整的 [0.6.0 升级说明](docs/contracts/0.6.0-migration.md) 包括转发端点、预算与工作区迁移。
 
 ## [0.5.0] - 2026-11-24
 
