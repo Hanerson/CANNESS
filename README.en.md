@@ -1,6 +1,6 @@
 # CANNESS
 
-[简体中文](README.md) · [Documentation](docs/README.md) · [Changelog](CHANGELOG.md) · [1.0.0 migration](docs/contracts/1.0.0-migration.md)
+[简体中文](README.md) · [Documentation](docs/README.md) · [Download v1.0.0](https://github.com/Hanerson/CANNESS/releases/tag/v1.0.0) · [Changelog](CHANGELOG.md) · [1.0.0 migration](docs/contracts/1.0.0-migration.md)
 
 ![CI](https://github.com/Hanerson/CANNESS/actions/workflows/ci.yml/badge.svg)
 ![version](https://img.shields.io/badge/version-1.0.0-blue)
@@ -39,8 +39,10 @@ hardware evaluation needs a reachable SSH endpoint.
 
 ## Install
 
+The [GitHub Release](https://github.com/Hanerson/CANNESS/releases/tag/v1.0.0) includes the prebuilt `dsh-canness-1.0.0.tgz` and its SHA-256 checksum. The commands below build and load the plugin from the same tagged source.
+
 ```bash
-git clone https://github.com/Hanerson/CANNESS.git
+git clone --branch v1.0.0 https://github.com/Hanerson/CANNESS.git
 cd CANNESS
 pnpm --dir plugin install --frozen-lockfile
 pnpm --dir plugin build

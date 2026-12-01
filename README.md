@@ -1,6 +1,6 @@
 # CANNESS
 
-[English](README.en.md) · [文档索引](docs/README.md) · [更新日志](CHANGELOG.md) · [1.0.0 升级说明](docs/contracts/1.0.0-migration.md)
+[English](README.en.md) · [文档索引](docs/README.md) · [下载 v1.0.0](https://github.com/Hanerson/CANNESS/releases/tag/v1.0.0) · [更新日志](CHANGELOG.md) · [1.0.0 升级说明](docs/contracts/1.0.0-migration.md)
 
 ![CI](https://github.com/Hanerson/CANNESS/actions/workflows/ci.yml/badge.svg)
 ![version](https://img.shields.io/badge/version-1.0.0-blue)
@@ -37,8 +37,10 @@ CANNESS 是面向昇腾 CANN 算子开发的 [DeepSeek Harness](https://github.c
 
 ## 安装
 
+[GitHub Release](https://github.com/Hanerson/CANNESS/releases/tag/v1.0.0) 提供预构建插件包 `dsh-canness-1.0.0.tgz` 和 SHA-256 校验文件。下面的命令从同一版本的源码构建并加载插件。
+
 ```bash
-git clone https://github.com/Hanerson/CANNESS.git
+git clone --branch v1.0.0 https://github.com/Hanerson/CANNESS.git
 cd CANNESS
 pnpm --dir plugin install --frozen-lockfile
 pnpm --dir plugin build
