@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync } from 'node:fs'
+import { closeSync, linkSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { canonicalWorkspace } from './workspace.js'
 
@@ -42,33 +42,28 @@ function lockAge(record: LockRecord): number {
   return Number.isFinite(at) ? Date.now() - at : Number.POSITIVE_INFINITY
 }
 
-function fileAge(path: string): number {
-  try {
-    return Date.now() - statSync(path).mtimeMs
-  } catch {
-    return Number.POSITIVE_INFINITY
-  }
-}
-
 function pause(ms: number): void {
   const shared = new SharedArrayBuffer(4)
   Atomics.wait(new Int32Array(shared), 0, 0, ms)
 }
 
-/**
- * Move a stale or unreadable lock off the canonical path, then drop the copy.
- * Rename cannot replace an existing file, so two takers cannot both remove the
- * lock the other just created.
- */
-function moveAside(path: string): boolean {
-  const dest = `${path}.stale-${randomUUID()}`
+/** Serialize stale-lock removal and recheck the record while holding the guard. */
+function recoverDeadLock(path: string, token: string): void {
+  const guard = `${path}.recovery`
+  let handle: number
   try {
-    renameSync(path, dest)
-  } catch {
-    return false
+    handle = openSync(guard, 'wx')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return
+    throw error
   }
-  rmSync(dest, { force: true })
-  return true
+  try {
+    const current = readLock(path)
+    if (current?.token === token && !pidAlive(current.pid)) rmSync(path, { force: true })
+  } finally {
+    closeSync(handle)
+    rmSync(guard, { force: true })
+  }
 }
 
 /**
@@ -77,7 +72,7 @@ function moveAside(path: string): boolean {
  * `exclusive` is the long critical section (a formal evaluation or spec submit).
  * A second writer is refused, so one remaining budget cannot start two attempts.
  * `nested` is a state write from the owner of that section. Only a dead owner's
- * lock is moved aside, and that does not reset the budget. A live pid keeps the
+ * lock is removed, and that does not reset the budget. A live pid keeps the
  * lock however old its timestamp is. The returned function releases this token only.
  */
 export function acquireWorkspace(workspace: string, mode: 'exclusive' | 'nested' = 'exclusive'): () => void {
@@ -93,36 +88,37 @@ export function acquireWorkspace(workspace: string, mode: 'exclusive' | 'nested'
   const path = lockPath(key)
   mkdirSync(dirname(path), { recursive: true })
   const token = randomUUID()
-  let handle: number | undefined
-  const started = Date.now()
-  while (handle === undefined) {
-    try {
-      handle = openSync(path, 'wx')
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-      const record = readLock(path)
-      // An empty or half-written file is the owner still writing the record, not a dead lock.
-      if (record === null) {
-        if (fileAge(path) <= LONG_HOLD_MS) {
-          pause(20)
-          continue
+  const candidate = `${path}.${token}.pending`
+  const deadline = performance.now() + LONG_HOLD_MS
+  try {
+    writeFileSync(candidate, JSON.stringify({ pid: process.pid, token, at: new Date().toISOString() }), { flag: 'wx' })
+    for (;;) {
+      try {
+        // Publish a complete immutable record in one operation.
+        linkSync(candidate, path)
+        break
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+        const record = readLock(path)
+        if (performance.now() >= deadline) {
+          throw new Error('workspace lock or recovery guard could not be acquired. Verify that no CANNESS process owns it before clearing an unreadable lock or abandoned recovery guard. The evaluation budget was not changed.')
         }
-        if (!moveAside(path)) continue
-        continue
+        if (record !== null) {
+          if (!pidAlive(record.pid)) recoverDeadLock(path, record.token)
+          else if (lockAge(record) > LONG_HOLD_MS) {
+            throw new Error('workspace is in use by another CANNESS process. The evaluation budget was not changed.')
+          }
+        }
+        pause(20)
       }
-      // Age never makes a live holder stale. Two takers rename the same dead file;
-      // the loser finds the winner's new lock and must not delete it.
-      if (!pidAlive(record.pid)) {
-        if (!moveAside(path)) continue
-        continue
-      }
-      if (Date.now() - started > LONG_HOLD_MS || lockAge(record) > LONG_HOLD_MS) {
-        throw new Error('workspace is in use by another CANNESS process. The evaluation budget was not changed.')
-      }
-      pause(20)
+    }
+  } finally {
+    try {
+      rmSync(candidate, { force: true })
+    } catch {
+      // The unpublished name is unique and does not affect lock ownership.
     }
   }
-  writeSync(handle, JSON.stringify({ pid: process.pid, token, at: new Date().toISOString() }))
   nests.set(key, depth + 1)
   let released = false
   return () => {
@@ -131,7 +127,6 @@ export function acquireWorkspace(workspace: string, mode: 'exclusive' | 'nested'
     const next = (nests.get(key) ?? 1) - 1
     nests.set(key, next)
     if (next > 0) return
-    closeSync(handle)
     try {
       const current = readLock(path)
       if (current?.token === token) rmSync(path, { force: true })

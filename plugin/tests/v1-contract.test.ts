@@ -253,9 +253,10 @@ test('one workspace lock admits one writer and a dead lock does not clear the bu
   writeFileSync(half, '{')
   const aged = new Date(Date.now() - 10_000)
   utimesSync(half, aged, aged)
-  const took = acquireWorkspace(guarded)
-  took()
+  expect(() => acquireWorkspace(guarded)).toThrow(/unreadable lock/)
+  expect(readFileSync(half, 'utf8')).toBe('{')
   expect(readFileSync(state)).toEqual(before)
+  rmSync(half)
   const owned = acquireWorkspace(guarded)
   writeFileSync(half, JSON.stringify({ pid: process.pid, token: 'foreign', at: new Date().toISOString() }))
   owned()
@@ -692,10 +693,29 @@ test('two processes take one stale lock and a young fragment is left in place', 
     }],
   })
   writeFileSync(child, [
-    "import { appendFileSync, existsSync, writeFileSync } from 'node:fs'",
+    "import fs, { appendFileSync, existsSync, writeFileSync } from 'node:fs'",
+    "import { syncBuiltinESMExports } from 'node:module'",
     "import { pathToFileURL } from 'node:url'",
     'const [entry, mode, workspace, marker, releaseFlag, outcome] = process.argv.slice(2)',
     'const note = (text) => { try { writeFileSync(outcome || marker, text) } catch (error) { process.stderr.write(String(error)) } }',
+    "if (mode === 'race') {",
+    '  const read = fs.readFileSync',
+    '  let classified = false',
+    '  fs.readFileSync = (path, ...args) => {',
+    '    const bytes = read(path, ...args)',
+    "    if (!classified && String(path).endsWith('write.lock') && String(bytes).includes('dead')) {",
+    '      classified = true',
+    "      const isFirst = outcome.endsWith('result-0.txt')",
+    "      if (!isFirst) writeFileSync(marker + '.classified', '')",
+    "      const barrier = isFirst ? marker + '.classified' : outcome.replace('result-1.txt', 'result-0.txt')",
+    '      const deadline = Date.now() + 5_000',
+    '      while (!existsSync(barrier) && Date.now() < deadline) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)',
+    "      if (!existsSync(barrier)) throw new Error('stale-lock test barrier timed out')",
+    '    }',
+    '    return bytes',
+    '  }',
+    '  syncBuiltinESMExports()',
+    '}',
     'try {',
     '  const imported = await import(pathToFileURL(entry).href)',
     '  const release = imported.acquireWorkspace(workspace)',
