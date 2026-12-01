@@ -63,6 +63,8 @@ test('parseReport keeps a valid runRecord and drops an incomplete one', () => {
   const parsed = parseReport({
     generationId: 'gen-1',
     status: 'pass',
+    compile: { ok: true, log: '' },
+    correctness: { ok: true, maxRelativeError: 0 },
     performance: { kernelTimeUs: 30.9, targetUs: 40 },
     runRecord: {
       timestamp: '2026-11-05T09:00:00+0800',

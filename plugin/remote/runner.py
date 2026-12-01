@@ -878,7 +878,7 @@ def evaluate(package: Path, generation: str, args: argparse.Namespace) -> dict:
             config = load_json(metadata_path)
     except (OSError, ValueError) as error:
         report = make_report(generation, None, summary=f'malformed {metadata_path.name}: {error}')
-        report['runRecord'] = record(started, {'failureKind': 'infrastructure'}, args)
+        report['runRecord'] = record(started, {'failureKind': 'invalid_input'}, args)
         return report
 
     generation = str(manifest.get('generationId') or generation)

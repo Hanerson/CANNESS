@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { malformedReport, parseReport, stoppedReport, timeoutReport, type EvalReport, type JsonValue } from './report.js'
+import { admitLiveReport, malformedReport, stoppedReport, timeoutReport, type EvalReport, type JsonValue, type LivePhase } from './report.js'
 import { applyReport, canForceEvaluation, stopReason, type PolicyConfig, type TaskState } from './policy.js'
-import { firstLines, shellQuote, waitForRemoteFile, type ExecResult, type RemoteHost } from './remote.js'
+import { firstLines, readWithinDeadline, shellQuote, waitForRemoteFile, type ExecResult, type RemoteHost } from './remote.js'
 import { packageHash, requireFreshBuild } from './package-files.js'
 import { EVALUATION_LEASE_FILE, retainCompletedAttempts, retentionEnabled } from './retention.js'
 
@@ -31,6 +31,7 @@ export interface RunInput {
   accuracyOnly?: boolean
   now?: () => number
   sleep?: (ms: number) => Promise<void>
+  signal?: AbortSignal
   /** Per-run temporary-name source; tests pin it so command strings are stable. */
   token?: () => string
 }
@@ -97,7 +98,12 @@ export async function preflightToolchain(files: RemoteHost, setEnv: string, devi
   if (result.code !== 0) {
     throw new Error(firstLines(result.stderr, 4) || `CANN toolchain probe exited with code ${result.code}`)
   }
-  const facts = JSON.parse(result.stdout.trim().split(/\r?\n/u).at(-1) ?? '') as JsonValue
+  let facts: JsonValue
+  try {
+    facts = JSON.parse(result.stdout.trim().split(/\r?\n/u).at(-1) ?? '') as JsonValue
+  } catch {
+    throw new Error('CANN toolchain probe returned malformed data')
+  }
   if (facts === null || typeof facts !== 'object' || Array.isArray(facts) || typeof facts.ready !== 'boolean') {
     throw new Error('CANN toolchain probe returned malformed data')
   }
@@ -116,9 +122,16 @@ function runnerFailedReport(generationId: string, detail: string): EvalReport {
   }
 }
 
-function completeAttemptReport(raw: Partial<EvalReport> | null, report: EvalReport, generation: string): boolean {
-  return report.generationId === generation && raw?.status === report.status && typeof raw.summary === 'string'
-    && typeof raw.compile?.ok === 'boolean' && typeof raw.correctness?.ok === 'boolean' && raw.performance != null
+function cancelledReport(generationId: string): EvalReport {
+  return {
+    generationId,
+    status: 'error',
+    compile: { ok: false, log: '' },
+    correctness: { ok: false, maxRelativeError: null },
+    performance: { kernelTimeUs: null, targetUs: null },
+    analysis: null,
+    summary: 'cancelled',
+  }
 }
 
 /**
@@ -132,8 +145,17 @@ export async function runEvaluation(input: RunInput): Promise<{
   state: TaskState
   resultWritten: boolean
   resultsPath?: string
+  /** The package on disk is invalid. This is not a connection failure. */
+  localFault?: boolean
+  /** The live result failed admission and did not change the formal budget. */
+  admissionFault?: boolean
+  /** The caller cancelled before a verified result existed. */
+  cancelled?: boolean
 }> {
   requireFreshBuild()
+  if (input.signal?.aborted) {
+    return { report: cancelledReport(input.generationId), state: input.state, resultWritten: false, cancelled: true }
+  }
   const reason = stopReason(input.state, input.config)
   const diagnostic = input.compileOnly || input.accuracyOnly
   if (reason && !diagnostic && !(input.force && canForceEvaluation(input.state, input.config))) {
@@ -143,14 +165,6 @@ export async function runEvaluation(input: RunInput): Promise<{
     : { ...applyReport({ ...input.state, packageHash: input.state.packageHash ?? packageHash(input.localPackageDir) }, report),
         forcedRunsAfterStop: (input.state.forcedRunsAfterStop ?? 0) + (reason && input.force ? 1 : 0) }
   const manifestPath = join(input.localPackageDir, 'manifest.json')
-  if (!input.compileOnly && existsSync(manifestPath)) {
-    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { packageHash?: string }
-    const actual = packageHash(input.localPackageDir)
-    if (manifest.packageHash && manifest.packageHash !== actual) {
-      throw new Error(`package changed after build_test_package: manifest=${manifest.packageHash}, `
-        + `actual=${actual}; rebuild or repair before upload`)
-    }
-  }
   const generation = input.compileOnly ? `${input.generationId}-compile-${randomUUID().slice(0, 8)}` : input.generationId
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(generation)) {
     throw new Error(`unsafe evaluation generation id: ${generation}`)
@@ -168,15 +182,39 @@ export async function runEvaluation(input: RunInput): Promise<{
   let verifiedReport = false
   let keepPackage = false
   let summary = ''
+  let localFault = false
+  let runnerInstalled = false
   const recordForRetention = (report: EvalReport, verified: boolean) => {
     verifiedReport = verified
     keepPackage = verified && report.status === 'pass' && !diagnostic
     summary = report.summary
   }
 
-  await input.files.uploadDir(input.localPackageDir, posix.join(inbox, generation))
   try {
+    if (!input.compileOnly && existsSync(manifestPath)) {
+      let manifest: { packageHash?: string }
+      try {
+        manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { packageHash?: string }
+      } catch (error) {
+        localFault = true
+        throw new Error(`malformed local manifest.json: ${error instanceof Error ? error.message : 'unknown'}`)
+      }
+      const actual = packageHash(input.localPackageDir)
+      if (manifest.packageHash && manifest.packageHash !== actual) {
+        localFault = true
+        throw new Error(`package changed after build_test_package: manifest=${manifest.packageHash}, `
+          + `actual=${actual}; rebuild or repair before upload`)
+      }
+    }
+    if (input.signal?.aborted) {
+      return { report: cancelledReport(input.generationId), state: input.state, resultWritten: false, cancelled: true }
+    }
+    await input.files.uploadDir(input.localPackageDir, posix.join(inbox, generation))
     await input.files.put(runnerScriptFile(), runnerPath)
+    runnerInstalled = true
+    if (input.signal?.aborted) {
+      return { report: cancelledReport(input.generationId), state: input.state, resultWritten: false, cancelled: true }
+    }
     started = await input.files.exec(runnerCommand({
       runnerPath,
       inbox,
@@ -189,26 +227,47 @@ export async function runEvaluation(input: RunInput): Promise<{
       compileOnly: input.compileOnly,
       accuracyOnly: input.accuracyOnly,
       attemptLease: managed ? (input.accuracyOnly ? 'probe' : 'formal') : undefined,
-    }))
+    }), input.signal)
+    if (started.exitConfirmed === false && input.signal?.aborted) {
+      const report = cancelledReport(input.generationId)
+      recordForRetention(report, false)
+      return { report, state: input.state, resultWritten: false, cancelled: true }
+    }
+    const phase: LivePhase = input.compileOnly ? 'compile-only' : input.accuracyOnly ? 'accuracy-only' : 'evaluation'
+    const clock = input.now ?? (() => performance.now())
+    const deadline = clock() + input.timeoutMs
+    const readResult = () => readWithinDeadline(
+      () => input.files.readFile(resultPath),
+      { deadline, now: clock, signal: input.signal },
+    )
+    const admitWritten = async (bytes: Uint8Array | null) => {
+      if (bytes === null) return null
+      let raw: unknown
+      try {
+        raw = JSON.parse(Buffer.from(bytes).toString('utf8'))
+      } catch {
+        return null
+      }
+      const admitted = admitLiveReport(raw, generation, phase)
+      return admitted.ok ? admitted.report : null
+    }
     if (started.code === 124) {
       try {
-        const written = await input.files.readFile(resultPath)
-        if (written !== null) {
-          const raw = JSON.parse(Buffer.from(written).toString('utf8'))
-          const report = parseReport(raw)
-          if (completeAttemptReport(raw, report, generation)) {
-            recordForRetention(report, true)
-            return { report, state: fold(report), resultWritten: true, resultsPath: resultPath }
-          }
+        const admitted = await admitWritten(await readResult())
+        if (admitted) {
+          recordForRetention(admitted, true)
+          return { report: admitted, state: fold(admitted), resultWritten: true, resultsPath: resultPath }
         }
-      } catch {
-        // A missing, unreadable or incomplete report leaves the timeout authoritative.
+      } catch (error) {
+        // Cancel is not a timeout and must not fold one. A missing or unreadable
+        // report still leaves the runner's 124 authoritative.
+        if (input.signal?.aborted || (error instanceof Error && error.message === 'cancelled')) throw error
       }
       const report = timeoutReport(input.generationId, Math.round(input.timeoutMs / 1000))
       recordForRetention(report, false)
       return { report, state: fold(report), resultWritten: false }
     }
-    const early = await input.files.readFile(resultPath)
+    const early = await readResult()
     if (early === null && started.code !== 0) {
       const detail = firstLines(started.stderr, 20) || firstLines(started.stdout, 20) || `exit ${started.code}`
       const report = runnerFailedReport(input.generationId, detail)
@@ -218,25 +277,50 @@ export async function runEvaluation(input: RunInput): Promise<{
     const body = early ?? await waitForRemoteFile(input.files, resultPath, {
       timeoutMs: input.timeoutMs,
       intervalMs: input.intervalMs,
-      now: input.now,
+      now: clock,
+      deadline,
       sleep: input.sleep,
+      signal: input.signal,
     })
-    const raw = JSON.parse(Buffer.from(body).toString('utf8'))
-    const report = parseReport(raw)
-    recordForRetention(report, completeAttemptReport(raw, report, generation))
-    return { report, state: fold(report), resultWritten: true, resultsPath: resultPath }
+    let raw: unknown
+    try {
+      raw = JSON.parse(Buffer.from(body).toString('utf8'))
+    } catch (error) {
+      const report = malformedReport(input.generationId, error instanceof Error ? error.message : 'invalid JSON')
+      recordForRetention(report, false)
+      return { report, state: input.state, resultWritten: false, admissionFault: true }
+    }
+    const admitted = admitLiveReport(raw, generation, phase)
+    if (!admitted.ok) {
+      const report = malformedReport(input.generationId, admitted.reason)
+      recordForRetention(report, false)
+      return { report, state: input.state, resultWritten: false, admissionFault: true }
+    }
+    recordForRetention(admitted.report, true)
+    return { report: admitted.report, state: fold(admitted.report), resultWritten: true, resultsPath: resultPath }
   } catch (error) {
+    if (input.signal?.aborted || (error instanceof Error && error.message === 'cancelled')) {
+      const report = cancelledReport(input.generationId)
+      recordForRetention(report, false)
+      return { report, state: input.state, resultWritten: false, cancelled: true }
+    }
     const report = error instanceof Error && error.message === 'timeout'
       ? timeoutReport(input.generationId, Math.round(input.timeoutMs / 1000))
       : malformedReport(input.generationId, error instanceof Error ? error.message : 'unknown')
     recordForRetention(report, false)
-    return { report, state: fold(report), resultWritten: false }
+    const timedOut = error instanceof Error && error.message === 'timeout'
+    return {
+      report,
+      state: timedOut ? fold(report) : input.state,
+      resultWritten: false,
+      ...(localFault ? { localFault: true } : {}),
+    }
   } finally {
     // Best-effort: a stale temp script is harmless, a failed cleanup is not a
     // reason to lose the report above.
-    await input.files.removeFile(runnerPath).catch(() => {})
+    if (runnerInstalled) await input.files.removeFile(runnerPath).catch(() => {})
     if (managed) {
-      const discardCurrent = started !== undefined && started.exitConfirmed !== false && !keepPackage
+      const discardCurrent = started !== undefined && started.exitConfirmed !== false && started.outputExceeded !== true && !keepPackage
       const diagnostics = discardCurrent
         ? (verifiedReport ? started?.stderr : [started?.stderr, started?.stdout].filter(Boolean).join('\n') || summary)
         : undefined

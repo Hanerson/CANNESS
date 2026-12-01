@@ -330,7 +330,7 @@ class Diagnostics(unittest.TestCase):
                     report = r.evaluate(package, 'g', self.args())
                 self.assertEqual(report['status'], expected_status)
                 self.assertIn(summary, report['summary'])
-                expected_kind = 'infrastructure' if scenario.startswith('malformed-') else None
+                expected_kind = 'invalid_input' if scenario.startswith('malformed-') else None
                 self.assertEqual(report['runRecord']['params'].get('failureKind'), expected_kind)
 
     def test_total_budget_caps_self_check_and_build_and_prevents_accuracy_after_expiry(self):

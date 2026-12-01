@@ -24,11 +24,13 @@ export interface ExecResult {
   stderr: string
   /** False when the transport supplied a fallback code without a remote exit status. */
   exitConfirmed?: boolean
+  /** The local cap closed the stream. This is not a remote exit. */
+  outputExceeded?: boolean
 }
 
 /** Runs one command through the remote login shell (POSIX). */
 export interface RemoteShell {
-  exec(command: string): Promise<ExecResult>
+  exec(command: string, signal?: AbortSignal): Promise<ExecResult>
 }
 
 export interface RemoteStat {
@@ -52,8 +54,11 @@ export interface RemoteHost extends RemoteFiles, RemoteShell {
 export interface WaitOptions {
   timeoutMs: number
   intervalMs: number
+  /** Absolute deadline on the same clock as `now`. Defaults to `now() + timeoutMs`. */
+  deadline?: number
   now?: () => number
   sleep?: (ms: number) => Promise<void>
+  signal?: AbortSignal
 }
 
 /** Every prefix of a POSIX path, used to keep `stat` answerable for mkdirp. */
@@ -140,24 +145,99 @@ export class MemoryRemote implements RemoteHost {
     return null
   }
 
-  async exec(command: string): Promise<ExecResult> {
+  async exec(command: string, signal?: AbortSignal): Promise<ExecResult> {
+    if (signal?.aborted) return { code: 1, stdout: '', stderr: 'cancelled', exitConfirmed: false }
     this.execCalls.push(command)
-    return this.execHandler(command)
+    return await new Promise((resolve, reject) => {
+      const finishCancelled = () => resolve({ code: 1, stdout: '', stderr: 'cancelled', exitConfirmed: false })
+      const onAbort = () => finishCancelled()
+      signal?.addEventListener('abort', onAbort, { once: true })
+      Promise.resolve(this.execHandler(command)).then(result => {
+        signal?.removeEventListener('abort', onAbort)
+        resolve(signal?.aborted ? { code: 1, stdout: '', stderr: 'cancelled', exitConfirmed: false } : result)
+      }, error => {
+        signal?.removeEventListener('abort', onAbort)
+        reject(error)
+      })
+    })
   }
 
   async close(): Promise<void> {}
 }
 
+function rejectAfter<T>(work: Promise<T>, budgetMs: number, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) return Promise.reject(new Error('cancelled'))
+  return new Promise((resolve, reject) => {
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      reject(new Error('timeout'))
+    }, Math.max(0, budgetMs))
+    const onAbort = () => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      reject(new Error('cancelled'))
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    work.then(value => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+      resolve(value)
+    }, error => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+      reject(error)
+    })
+  })
+}
+
+function monotonicNow(): number {
+  return performance.now()
+}
+
+/**
+ * One read on the shared deadline. A spent budget still observes a result that
+ * is already there, but the read loses to a zero timer instead of waiting.
+ * The poll loop is separate and does not start once the deadline has passed.
+ */
+export async function readWithinDeadline(
+  read: () => Promise<Uint8Array | null>,
+  opts: { deadline: number; now?: () => number; signal?: AbortSignal },
+): Promise<Uint8Array | null> {
+  if (opts.signal?.aborted) return Promise.reject(new Error('cancelled'))
+  const now = opts.now ?? monotonicNow
+  const remaining = opts.deadline - now()
+  if (!Number.isFinite(remaining)) throw new Error('timeout')
+  return rejectAfter(read(), Math.max(0, remaining), opts.signal)
+}
+
 export async function waitForRemoteFile(files: RemoteFiles, remotePath: string, opts: WaitOptions): Promise<Uint8Array> {
-  const now = opts.now ?? Date.now
+  // A non-finite timeout never satisfies `elapsed >= timeout`, so the poll
+  // used to spin until the process was killed. Interval 0 did the same to the CPU.
+  if (!Number.isFinite(opts.timeoutMs) || opts.timeoutMs < 0) throw new Error('timeout')
+  const interval = Number.isFinite(opts.intervalMs) && opts.intervalMs > 0 ? opts.intervalMs : 1
+  const now = opts.now ?? monotonicNow
   const sleep = opts.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)))
-  const start = now()
-  for (;;) {
-    const body = await files.readFile(remotePath)
+  const deadline = opts.deadline ?? now() + opts.timeoutMs
+  // If the injected clock never moves, the elapsed check never fires.
+  const maxPolls = Math.ceil(opts.timeoutMs / interval) + 1
+  for (let poll = 0; poll <= maxPolls; poll += 1) {
+    if (opts.signal?.aborted) throw new Error('cancelled')
+    const remaining = deadline - now()
+    if (remaining <= 0) throw new Error('timeout')
+    const body = await rejectAfter(files.readFile(remotePath), remaining, opts.signal)
     if (body) return body
-    if (now() - start >= opts.timeoutMs) throw new Error('timeout')
-    await sleep(opts.intervalMs)
+    const afterRead = deadline - now()
+    if (afterRead <= 0 || poll === maxPolls) throw new Error('timeout')
+    await rejectAfter(sleep(Math.min(interval, afterRead)), afterRead, opts.signal)
   }
+  throw new Error('timeout')
 }
 
 /* ------------------------------------------------------------------------- *

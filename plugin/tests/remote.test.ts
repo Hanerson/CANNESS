@@ -37,6 +37,16 @@ test('waitForRemoteFile returns bytes that appear on a later read', async () => 
   expect(remote.reads).toBe(2)
 })
 
+test('waitForRemoteFile rejects a non-finite timeout before polling', async () => {
+  const remote = new MemoryRemote()
+  await expect(waitForRemoteFile(remote, '/missing', {
+    timeoutMs: Number.NaN,
+    intervalMs: 0,
+    sleep: async () => { throw new Error('slept') },
+  })).rejects.toThrow('timeout')
+  expect(remote.reads).toBe(0)
+})
+
 test('waitForRemoteFile throws timeout without sleeping for real', async () => {
   const remote = new MemoryRemote()
   let now = 0

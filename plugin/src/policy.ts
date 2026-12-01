@@ -32,6 +32,21 @@ export interface TaskState {
   validIterations: number
   compileRetries: number
   timeouts: number
+  /**
+   * Consecutive infrastructure reports.
+   *
+   * These reports do not spend an iteration, so without a ceiling a dead
+   * device or a package the runner keeps calling infrastructure makes the
+   * loop steer forever. Two stops it. A later non-infrastructure report
+   * clears it.
+   */
+  infrastructureStreak?: number
+  /**
+   * Consecutive failures that never reached a remote report.
+   *
+   * Cleared when an evaluation actually connects. Two stops further attempts.
+   */
+  transportStreak?: number
   negativeStreak: number
   bestKernelTimeUs: number | null
   previousPassKernelTimeUs: number | null
@@ -69,6 +84,24 @@ export interface TaskState {
   steerCount?: number
   /** Unix milliseconds of the last automatic prompt. */
   lastSteerAt?: number
+  /**
+   * Delivery of the owed automatic prompt.
+   *
+   * `reserved` means a host call is in progress. A later process that still
+   * sees it treats delivery as uncertain and does not send the prompt again.
+   */
+  steerDelivery?: 'owed' | 'reserved' | 'uncertain' | 'delivered'
+  /** Identifies the in-progress delivery so a re-entered hook does not send twice. */
+  steerReservationId?: string | null
+  /**
+   * Soft stop that survives an equivalent spec resubmit.
+   *
+   * The new generation has no report yet. Completion stays with the task,
+   * not with the generation that happened to record it.
+   */
+  heldStop?: 'targetMet' | 'stalled' | 'converged' | null
+  /** Endpoint, device and SoC the user confirmed for this task. */
+  evaluationBinding?: { endpoint: string; device: string; hostFingerprint: string; soc: string } | null
   /** Fingerprint of the package most recently built for this generation. */
   packageHash?: string | null
   /** Fingerprint sent to the runner in the most recent evaluation. */
@@ -88,7 +121,7 @@ export interface TaskState {
 }
 
 export type StopReason =
-  | 'timeouts' | 'compileRetries' | 'maxIterations' | 'negativeStreak' | 'converged' | 'targetMet' | 'stalled'
+  | 'timeouts' | 'transport' | 'infrastructure' | 'compileRetries' | 'maxIterations' | 'negativeStreak' | 'converged' | 'targetMet' | 'stalled'
 
 export function emptyState(): TaskState {
   return {
@@ -97,6 +130,8 @@ export function emptyState(): TaskState {
     validIterations: 0,
     compileRetries: 0,
     timeouts: 0,
+    infrastructureStreak: 0,
+    transportStreak: 0,
     negativeStreak: 0,
     bestKernelTimeUs: null,
     previousPassKernelTimeUs: null,
@@ -107,6 +142,10 @@ export function emptyState(): TaskState {
     pendingSteer: false,
     steerCount: 0,
     lastSteerAt: 0,
+    steerDelivery: 'owed',
+    steerReservationId: null,
+    heldStop: null,
+    evaluationBinding: null,
     packageHash: null,
     lastEvaluatedHash: null,
     pendingStage: null,
@@ -129,13 +168,79 @@ export function ownsSession(state: TaskState, sessionId: string | undefined): bo
   return owner != null && owner.length > 0 && owner === sessionId
 }
 
-export function infrastructureFailure(report: EvalReport): boolean {
+export function infrastructureFailure(report: EvalReport | null | undefined): boolean {
+  if (report == null) return false
   const failureKind = report.runRecord?.params.failureKind
   return report.status === 'error' && (failureKind === 'device_unavailable' || failureKind === 'infrastructure')
 }
 
+/** A package the runner could not execute because its inputs were already invalid. */
+export function invalidInputFailure(report: EvalReport | null | undefined): boolean {
+  return report?.status === 'error' && report.runRecord?.params.failureKind === 'invalid_input'
+}
+
+/** Automatic optimization stays quiet after the first infrastructure or transport fault. */
+export function optimizationPaused(state: TaskState): boolean {
+  return infrastructureFailure(state.lastReport)
+    || invalidInputFailure(state.lastReport)
+    || (state.infrastructureStreak ?? 0) >= 1
+    || (state.transportStreak ?? 0) >= 1
+}
+
+function recentTimes(value: unknown): number[] {
+  if (!Array.isArray(value)) return []
+  return value.filter((item): item is number => typeof item === 'number' && Number.isFinite(item))
+}
+
+/** A stored counter that cannot be compared must not disable its ceiling. */
+function nonNegative(value: unknown, fallback = 0): number {
+  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return value
+  if (value == null) return fallback
+  return Number.POSITIVE_INFINITY
+}
+
+/** A policy knob that is not a finite number falls back; zero remains zero. */
+function finiteBudget(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : fallback
+}
+
 export function applyReport(state: TaskState, report: EvalReport): TaskState {
-  const next: TaskState = { ...state, lastReport: report }
+  const next: TaskState = {
+    ...state,
+    validIterations: nonNegative(state.validIterations),
+    compileRetries: nonNegative(state.compileRetries),
+    timeouts: nonNegative(state.timeouts),
+    negativeStreak: nonNegative(state.negativeStreak),
+    infrastructureStreak: nonNegative(state.infrastructureStreak),
+    transportStreak: 0,
+    heldStop: null,
+    lastReport: report,
+  }
+  if (invalidInputFailure(report)) {
+    // A verified runner result clears the transport pause above.
+    // invalid_input is not that result: keep the streak and any soft stop.
+    const ceilings: PolicyConfig = {
+      maxIterations: Number.MAX_SAFE_INTEGER,
+      maxCompileRetries: Number.MAX_SAFE_INTEGER,
+      negativeStreakLimit: Number.MAX_SAFE_INTEGER,
+      convergenceThreshold: 0.05,
+    }
+    const previous = stopReason(state, ceilings)
+    const held = previous === 'targetMet' || previous === 'stalled' || previous === 'converged'
+      ? previous
+      : state.heldStop ?? null
+    return {
+      ...next,
+      transportStreak: nonNegative(state.transportStreak),
+      infrastructureStreak: nonNegative(state.infrastructureStreak),
+      heldStop: held,
+    }
+  }
+  if (infrastructureFailure(report)) {
+    next.infrastructureStreak = nonNegative(state.infrastructureStreak) + 1
+    return next
+  }
+  next.infrastructureStreak = 0
   if (report.status === 'compile_fail') {
     next.compileRetries += 1
     return next
@@ -144,7 +249,6 @@ export function applyReport(state: TaskState, report: EvalReport): TaskState {
     next.timeouts += 1
     return next
   }
-  if (infrastructureFailure(report)) return next
   next.validIterations += 1
   const us = report.performance.kernelTimeUs
   // Repeated measurements are observations, not new optimization candidates.
@@ -170,7 +274,7 @@ export function applyReport(state: TaskState, report: EvalReport): TaskState {
     return next
   }
   if (us != null) {
-    next.recentKernelTimeUs = [...(state.recentKernelTimeUs ?? []), us].slice(-RECENT_LIMIT)
+    next.recentKernelTimeUs = [...recentTimes(state.recentKernelTimeUs), us].slice(-RECENT_LIMIT)
   }
   if (report.status === 'pass') {
     next.negativeStreak = 0
@@ -195,8 +299,8 @@ export function applyReport(state: TaskState, report: EvalReport): TaskState {
 
 /** The gap to target, as a multiple, from the latest report. */
 export function targetGap(state: TaskState): number | null {
-  const us = state.lastReport?.performance.kernelTimeUs
-  const target = state.lastReport?.performance.targetUs
+  const us = state.lastReport?.performance?.kernelTimeUs
+  const target = state.lastReport?.performance?.targetUs
   if (us == null || target == null || target <= 0) return null
   return us / target
 }
@@ -213,10 +317,10 @@ export function targetGap(state: TaskState): number | null {
  * @returns true when a human decision should replace another round.
  */
 export function isStalled(state: TaskState, config: PolicyConfig): boolean {
-  const rounds = config.stallRounds ?? 2
-  const gain = config.stallGain ?? 0.03
-  const gap = config.stallGap ?? 1.5
-  const recent = state.recentKernelTimeUs ?? []
+  const rounds = finiteBudget(config.stallRounds ?? 2, 2)
+  const gain = finiteBudget(config.stallGain ?? 0.03, 0.03)
+  const gap = finiteBudget(config.stallGap ?? 1.5, 1.5)
+  const recent = recentTimes(state.recentKernelTimeUs)
   if (rounds < 1 || recent.length < rounds + 1) return false
   const tail = recent.slice(-(rounds + 1))
   let quiet = 0
@@ -233,28 +337,38 @@ export function isStalled(state: TaskState, config: PolicyConfig): boolean {
 }
 
 export function stopReason(state: TaskState, config: PolicyConfig): StopReason | null {
-  if (state.timeouts >= 2) return 'timeouts'
-  if (state.compileRetries >= config.maxCompileRetries) return 'compileRetries'
-  if (state.validIterations >= config.maxIterations) return 'maxIterations'
-  if (state.negativeStreak >= config.negativeStreakLimit) return 'negativeStreak'
+  if (nonNegative(state.timeouts) >= 2) return 'timeouts'
+  if (nonNegative(state.transportStreak) >= 2) return 'transport'
+  if (nonNegative(state.infrastructureStreak) >= 2) return 'infrastructure'
+  if (nonNegative(state.compileRetries) >= finiteBudget(config.maxCompileRetries, 3)) return 'compileRetries'
+  if (nonNegative(state.validIterations) >= finiteBudget(config.maxIterations, 10)) return 'maxIterations'
+  if (nonNegative(state.negativeStreak) >= finiteBudget(config.negativeStreakLimit, 3)) return 'negativeStreak'
   if (isStalled(state, config)) return 'stalled'
   const prev = state.previousPassKernelTimeUs
   const last = state.lastPassKernelTimeUs
-  if (prev != null && last != null && Math.abs(prev - last) / Math.max(prev, 1) < config.convergenceThreshold) {
+  const threshold = finiteBudget(config.convergenceThreshold, 0.05)
+  if (prev != null && last != null && Number.isFinite(prev) && Number.isFinite(last)
+    && Math.abs(prev - last) / Math.max(prev, 1) < threshold) {
     return 'converged'
   }
-  const report = state.lastReport
+  const report = invalidInputFailure(state.lastReport) ? null : state.lastReport
   if (
     report?.status === 'pass'
+    && report.correctness.ok === true
     && report.performance.kernelTimeUs != null
     && report.performance.targetUs != null
     && report.performance.kernelTimeUs <= report.performance.targetUs
     && (!state.requireSubmission || state.lastSubmission?.status === 'validated')
   ) return 'targetMet'
+  if (report == null && (state.heldStop === 'targetMet' || state.heldStop === 'stalled' || state.heldStop === 'converged')) {
+    return state.heldStop
+  }
   return null
 }
 
 export function shouldSteer(state: TaskState, config: PolicyConfig): boolean {
+  if (state.steerDelivery === 'uncertain' || state.steerDelivery === 'reserved') return false
+  if (optimizationPaused(state)) return false
   const needsSubmission = state.requireSubmission && state.lastSubmission?.status !== 'validated'
   return state.lastReport != null && (state.lastReport.status !== 'pass' || needsSubmission === true)
     && stopReason(state, config) === null
@@ -326,7 +440,7 @@ export function enhancementBlock(state: TaskState, config: PolicyConfig = {
   const report = state.lastReport
   if (report == null) return ''
   const gap = targetGap(state)
-  const recent = (state.recentKernelTimeUs ?? []).slice(-3)
+  const recent = recentTimes(state.recentKernelTimeUs).slice(-3)
   const trend = recent.length >= 2
     ? `最近 ${String(recent.length)} 轮 kernel_time_us：${recent.map(value => value.toFixed(1)).join(' → ')}`
     : null
@@ -337,16 +451,16 @@ export function enhancementBlock(state: TaskState, config: PolicyConfig = {
     ...(state.lastSubmission && state.requireSubmission
       ? [`提交验收：${state.lastSubmission.status}${state.lastSubmission.reason ? ` · ${state.lastSubmission.reason}` : ''}`]
       : []),
-    `编译日志：${condenseCompileLog(report.compile.log, report.compile.ok)}`,
-    `maxRelativeError：${String(report.correctness.maxRelativeError)}`,
-    `kernel_time_us：${String(report.performance.kernelTimeUs)}，目标 ${String(report.performance.targetUs)}`
+    `编译日志：${condenseCompileLog(report.compile?.log ?? '', report.compile?.ok === true)}`,
+    `maxRelativeError：${String(report.correctness?.maxRelativeError)}`,
+    `kernel_time_us：${String(report.performance?.kernelTimeUs)}，目标 ${String(report.performance?.targetUs)}`
       + (gap === null ? '' : `（还差 ${gap.toFixed(2)} 倍）`),
     `性能分析：${report.analysis?.summary ?? '无'}`,
     ...(trend === null ? [] : [trend]),
     ...(state.targetRelaxedUs == null ? [] : [`注意：目标已从 ${String(state.targetRelaxedUs)}us 放宽，放宽后的通过不代表达标。`]),
     `有效迭代 ${String(state.validIterations)}（上限 ${String(config.maxIterations)}），编译重试 ${String(state.compileRetries)}，超时 ${String(state.timeouts)}，变差连续 ${String(state.negativeStreak)}。`,
     infrastructureFailure(report)
-      ? '远端设备或运行环境暂不可用。环境恢复后，使用同一个包重试 run_evaluation。'
+      ? `远端设备或运行环境暂不可用（连续 ${String(state.infrastructureStreak ?? 0)} 次）。自动续轮已暂停，预算和工件保持不变。环境恢复后对同一个任务调用 run_evaluation；连续达到 2 次后需带 resume:true，不要用 submit_spec reset:true。`
       : far
       ? '距离目标超过一倍时，小步调参通常无效：优先考虑换算法或换数据切分；若判断不可达，请停止调参并说明理由（不要通过放宽目标来“通过”）。'
       : '请修改算子后再次调用 build_test_package 和 run_evaluation。',

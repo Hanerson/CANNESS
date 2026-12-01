@@ -5,6 +5,7 @@ import type { Context, Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { credentialRef, isCredentialRefName } from '@deepseek-ai/dsh-credentials'
+import { DEFAULT_ASCEND_DEVICE, effectiveDevice } from './device.js'
 import { preflightToolchain, runEvaluation } from './eval-run.js'
 import { loadState, saveGenerationState, saveState } from './state-file.js'
 import { registerProbeCommand, type TcpDial } from './probe.js'
@@ -15,8 +16,9 @@ import { DEFAULT_TOKEN_REF } from './cannlab/constants.js'
 import { createTokenStore } from './cannlab/tokens.js'
 import type { RemoteHost } from './remote.js'
 import { stoppedReport, type EvalReport, type JsonValue } from './report.js'
-import { canForceEvaluation, infrastructureFailure, policyServiceName, stopReason, targetGap, type PolicyConfig, type StopReason, type TaskState } from './policy.js'
+import { canForceEvaluation, infrastructureFailure, invalidInputFailure, policyServiceName, shouldSteer, stopReason, targetGap, type PolicyConfig, type StopReason, type TaskState } from './policy.js'
 import { resolveWorkspace, statePath, targetApprovalServiceName, type TargetApprovalSnapshot } from './workspace.js'
+import { acquireWorkspace } from './workspace-lock.js'
 import { checkGolden, checkKernel } from './local-validation.js'
 import { submissionSourceHash, unverifiedSubmissionStages, validateSubmission } from './submission-validation.js'
 import { assertTaskOwnership, claimTaskOwnership } from './task-ownership.js'
@@ -30,6 +32,7 @@ export const inject = ['tools']
 /** The slice of a tool run context this plugin reads: who is calling. */
 interface ToolAgentContext {
   agent?: { session?: { id?: string } }
+  signal?: AbortSignal
 }
 
 // Every field the settings card edits must be volatile: the dsh settings
@@ -54,6 +57,10 @@ export interface Config {
   setEnv: Volatile<string>
   /** Empty uses the remote runner default. */
   device?: Volatile<string>
+  /** Last SoC observed for this profile. Empty probes before a remote side effect. */
+  observedSoc?: Volatile<string>
+  /** Device used when `device` is blank. The runner's own default is `7`. */
+  defaultDevice?: Volatile<string>
   deviceLock?: Volatile<string>
   /** Explicit additional read-only remote roots. Empty by default. */
   readRoots?: Volatile<string[]>
@@ -87,6 +94,8 @@ export const Config = z.object({
   pollIntervalMs: z.number().required().volatile(),
   setEnv: z.string().default('').volatile(),
   device: z.string().default('').volatile(),
+  observedSoc: z.string().default('').volatile(),
+  defaultDevice: z.string().default(DEFAULT_ASCEND_DEVICE).volatile(),
   deviceLock: z.string().default('').volatile(),
   // Headers, examples and profiler CSVs live under the toolkit root; without a
   // default the knowledge base asks the agent to read files it cannot reach
@@ -153,10 +162,29 @@ function snapshot(config: Config) {
     pollIntervalMs: config.pollIntervalMs.get(),
     setEnv: config.setEnv?.get?.() ?? '',
     device: config.device?.get?.() ?? '',
+    observedSoc: config.observedSoc?.get?.().trim() ?? '',
+    defaultDevice: config.defaultDevice?.get?.().trim() || DEFAULT_ASCEND_DEVICE,
     deviceLock: config.deviceLock?.get?.() ?? '',
     readRoots: [...(config.readRoots?.get?.() ?? []), ...toolkitRoots(config.setEnv?.get?.() ?? '')],
     retainAttempts: config.retainAttempts?.get?.(),
   }
+}
+
+/**
+ * Local identity drift. An empty bound device is the runner constant `7`, not
+ * the profile's current default. SoC is compared here only when the profile
+ * already recorded one; otherwise the caller probes before a remote side effect.
+ */
+function bindingProblem(binding: TaskState['evaluationBinding'], cfg: ReturnType<typeof snapshot>): string | null {
+  if (binding == null || binding.endpoint === '') return null
+  const endpoint = `${cfg.host}:${cfg.port}`
+  const boundDevice = effectiveDevice(binding.device, DEFAULT_ASCEND_DEVICE)
+  const currentDevice = effectiveDevice(cfg.device, cfg.defaultDevice || DEFAULT_ASCEND_DEVICE)
+  const socDrift = binding.soc !== '' && cfg.observedSoc !== '' && binding.soc !== cfg.observedSoc
+  if (binding.endpoint === endpoint && boundDevice === currentDevice
+    && (binding.hostFingerprint === '' || binding.hostFingerprint === cfg.hostFingerprint)
+    && !socDrift) return null
+  return `evaluation target no longer matches the confirmed binding (${binding.endpoint}, device ${boundDevice}, soc ${binding.soc || 'unset'}). Reconfirm with submit_spec before uploading. The budget was not changed.`
 }
 
 /**
@@ -192,6 +220,12 @@ function policyOf(config: Config): PolicyConfig {
  * @returns the report summary.
  */
 function stoppedSummary(state: TaskState, reason: StopReason): string {
+  if (reason === 'transport') {
+    return 'transport. Repeated SSH failures. The budget is unchanged. Restore the endpoint, then call run_evaluation with resume:true. submit_spec reset:true would discard the budget window.'
+  }
+  if (reason === 'infrastructure') {
+    return 'infrastructure. Repeated remote environment failures. The budget is unchanged. Fix the device or toolchain, then call run_evaluation with resume:true. submit_spec reset:true would discard the budget window.'
+  }
   if (reason !== 'stalled') return reason
   const gap = targetGap(state)
   const recent = (state.recentKernelTimeUs ?? []).slice(-3)
@@ -212,6 +246,33 @@ async function resolveAuth(ctx: Context, cfg: ReturnType<typeof snapshot>): Prom
 }
 
 type RemoteConnection = { files: RemoteHost } | { summary: string }
+
+const TRANSIENT_CONNECT = /ECONNREFUSED|ECONNRESET|ETIMEDOUT|EPIPE|EAI_AGAIN|EHOSTUNREACH|ECONNABORTED|socket hang up|timed out/i
+
+function retryDelayMs(attempt: number): number {
+  // Tests inject a failing dial; a real backoff would only slow them down.
+  if (process.env.VITEST) return 0
+  return 200 * 2 ** attempt
+}
+
+/** Retry a dial that has not opened a session. Do not retry auth or host-key failures. */
+async function connectWithBackoff(
+  connect: (opts: SftpOptions) => Promise<RemoteHost>,
+  opts: SftpOptions,
+): Promise<RemoteHost> {
+  let last: unknown
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      return await connect(opts)
+    } catch (error) {
+      last = error
+      const message = error instanceof Error ? error.message : ''
+      if (attempt === 2 || !TRANSIENT_CONNECT.test(message)) throw error
+      await new Promise(resolve => setTimeout(resolve, retryDelayMs(attempt)))
+    }
+  }
+  throw last
+}
 
 async function openEvaluationRemote(
   ctx: Context,
@@ -244,7 +305,7 @@ async function openEvaluationRemote(
     if (health === 'up') await tunnel.renew().catch(() => false)
   }
   try {
-    return { files: await connect({ host: cfg.host, port: cfg.port, username: cfg.username, ...auth,
+    return { files: await connectWithBackoff(connect, { host: cfg.host, port: cfg.port, username: cfg.username, ...auth,
       ...(cfg.hostFingerprint ? { hostFingerprint: cfg.hostFingerprint } : {}) }) }
   } catch (error) {
     const detail = errorMessage(error)
@@ -498,8 +559,9 @@ function serializeFormalEvaluations(
     if ((args as { compile_only?: boolean } | null)?.compile_only === true) {
       return evaluate(args, exec, workspace)
     }
-    // Read and update the evaluation budget in order, even when a caller
-    // submits two evaluations of the same workspace before either finishes.
+    // One writer per canonical workspace. A second host is refused before it
+    // can read a stale budget and start another formal attempt.
+    const release = acquireWorkspace(workspace, 'exclusive')
     const key = statePath(workspace)
     const previous = pendingEvaluations.get(key)
     const result = Promise.resolve(previous).catch(() => undefined).then(() => evaluate(args, exec, workspace))
@@ -508,6 +570,7 @@ function serializeFormalEvaluations(
       return await result
     } finally {
       if (pendingEvaluations.get(key) === result) pendingEvaluations.delete(key)
+      release()
     }
   }
 }
@@ -526,6 +589,8 @@ export function apply(
     ctx.provide?.(approvalService, (): TargetApprovalSnapshot => ({
       approval: config.targetApproval?.get?.().trim() ?? '',
       endpoint: `${config.host.get()}:${config.port.get()}`,
+      device: effectiveDevice(config.device?.get?.() ?? '', config.defaultDevice?.get?.().trim() || DEFAULT_ASCEND_DEVICE),
+      hostFingerprint: config.hostFingerprint?.get?.() ?? '',
     }))
   }
   if (dial === undefined) registerProbeCommand(ctx)
@@ -561,9 +626,12 @@ export function apply(
       'The result always carries workspace, packageDir and resultsPath, plus status / compile.log /',
       'correctness.maxRelativeError / performance.kernelTimeUs / analysis / summary.',
       'Connection and transport failures leave pendingStage:run_evaluation. Restore the connection and retry the same package.',
+      'The first device, toolchain, or connection failure pauses automatic optimization without spending the iteration budget.',
+      'Pass resume:true to clear that infrastructure or transport pause and retry the same task. It does not reset the budget and cannot cross a hard iteration, compile, or timeout limit.',
     ].join(' '),
     parameters: {
-      force: { type: 'boolean', description: 'Remeasure an unchanged package; recorded in runRecord.params.forced.' },
+      force: { type: 'boolean', description: 'Remeasure an unchanged package; recorded in runRecord.params.forced. Cannot cross a hard resource stop.' },
+      resume: { type: 'boolean', description: 'Clear an infrastructure or transport pause and retry this task. Keeps the iteration budget, artifacts, and owner.' },
       compile_only: { type: 'boolean', description: 'Diagnostic build only. Does not run accuracy/msprof, consume evaluation budgets, or overwrite the last evaluation result.' },
       golden_fixtures: { type: 'string', description: 'Optional workspace-relative reference vector JSON. A failing local golden check prevents remote execution without spending budget.' },
       kernel_dtypes: { type: 'array', items: { type: 'string' }, description: 'Optional dtype variants for limited local host-stub kernel syntax lint before SSH. Does not validate target API support.' },
@@ -792,6 +860,36 @@ export function apply(
           return { ...withPaths(rejected({ ...unavailableReport(state.generationId, 'local golden validation failed; no remote budget spent'), blockedBy: 'validation' }), workspace, state.generationId, cfg.outbox), localGolden }
         }
       }
+      const probeBoundSoc = async (): Promise<string | null> => {
+        const binding = state.evaluationBinding
+        if (compileOnly || binding == null || binding.soc === '' || cfg.observedSoc !== '') return null
+        const connection = await openEvaluationRemote(ctx, connect, cfg, tunnel)
+        if ('summary' in connection) {
+          return `could not confirm the bound SoC before upload (${connection.summary}). The budget was not changed.`
+        }
+        try {
+          const facts = await preflightToolchain(
+            connection.files, cfg.setEnv, effectiveDevice(cfg.device, cfg.defaultDevice), cfg.deviceLock,
+          )
+          const detected = facts !== null && typeof facts === 'object' && !Array.isArray(facts)
+            && typeof (facts as { detectedSoc?: unknown }).detectedSoc === 'string'
+            ? (facts as { detectedSoc: string }).detectedSoc : ''
+          if (detected === binding.soc) return null
+          const boundDevice = effectiveDevice(binding.device, DEFAULT_ASCEND_DEVICE)
+          return `evaluation target no longer matches the confirmed binding (${binding.endpoint}, device ${boundDevice}, soc ${binding.soc}). Reconfirm with submit_spec before uploading. The budget was not changed.`
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : 'unknown'
+          return `could not confirm the bound SoC before upload (${detail}). The budget was not changed.`
+        } finally {
+          await connection.files.close().catch(() => {})
+        }
+      }
+      if (!compileOnly) {
+        const problem = bindingProblem(state.evaluationBinding, cfg)
+        if (problem !== null) {
+          return fail({ ...unavailableReport(state.generationId, problem), blockedBy: 'validation' })
+        }
+      }
       if (state.lastEvaluatedHash === currentHash && state.lastReport !== null && state.pendingStage == null && !force && !compileOnly) {
         const measured = withPaths(observed({
           ...state.lastReport,
@@ -812,6 +910,12 @@ export function apply(
             // The old export moved or changed. Validate the current export instead.
           }
         }
+        if (prepared && state.lastReport.correctness.ok && reusedHash === undefined) {
+          const socProblem = await probeBoundSoc()
+          if (socProblem !== null) {
+            return fail({ ...unavailableReport(state.generationId, socProblem), blockedBy: 'validation' })
+          }
+        }
         const result = reusedHash
           ? { ...measured, submission: { status: 'validated', sourceHash: reusedHash, duplicate: true } }
           : await attachSubmission(measured)
@@ -826,12 +930,17 @@ export function apply(
         }
         return result
       }
+      const resume = (_args as { resume?: boolean } | null)?.resume === true
+      if (resume && !compileOnly && ((state.infrastructureStreak ?? 0) > 0 || (state.transportStreak ?? 0) > 0)) {
+        state = { ...state, infrastructureStreak: 0, transportStreak: 0 }
+        saveState(stateFile, state)
+      }
       const reason = stopReason(state, policyOf(config))
       const forcedAfterStop = force && canForceEvaluation(state, policyOf(config))
       if (reason && !compileOnly && !forcedAfterStop) {
         saveState(stateFile, { ...state, lastBlocked: { reason, at: new Date().toISOString(), session: owner ?? null, blockedBy: 'policy', budget } })
         return withPaths(observed({
-        ...stoppedReport(state.generationId, stoppedSummary(state, reason)), blockedBy: 'policy', stopReason: reason,
+        ...stoppedReport(state.generationId ?? 'unknown', stoppedSummary(state, reason)), blockedBy: 'policy', stopReason: reason,
         policyEvidence: { recentKernelTimeUs: state.recentKernelTimeUs ?? [], negativeStreak: state.negativeStreak,
           forcedRunsAfterStop: state.forcedRunsAfterStop ?? 0, packageHash: currentHash },
         }), workspace, state.generationId, cfg.outbox, null)
@@ -839,16 +948,54 @@ export function apply(
       if (!compileOnly && (state.pendingStage == null || state.pendingSteer || requestedSubmission !== undefined)) {
         saveState(stateFile, { ...state, pendingStage: 'run_evaluation', pendingSteer: false })
       }
-      const pending = (summary: string): RunEvaluationValue => withPaths(
-        rejected({ ...unavailableReport(state.generationId, summary), blockedBy: 'transport' }), workspace, state.generationId, cfg.outbox, compileOnly ? null : 'run_evaluation',
-      )
+      const pending = (summary: string): RunEvaluationValue => {
+        if (compileOnly) {
+          return withPaths(observed({ ...unavailableReport(state.generationId, summary), blockedBy: 'transport' as const }),
+            workspace, state.generationId, cfg.outbox, null)
+        }
+        const latest = loadState(stateFile)
+        const transportStreak = (typeof latest.transportStreak === 'number' && Number.isFinite(latest.transportStreak) && latest.transportStreak >= 0
+          ? latest.transportStreak : 0) + 1
+        const stopped = transportStreak >= 2
+        if (latest.generationId === state.generationId && state.generationId !== null) {
+          saveState(stateFile, {
+            ...latest,
+            transportStreak,
+            pendingStage: compileOnly ? latest.pendingStage ?? null : 'run_evaluation',
+            pendingSteer: false,
+            lastBlocked: {
+              reason: stopped ? 'transport' : summary,
+              at: new Date().toISOString(),
+              session: owner ?? null,
+              blockedBy: 'transport',
+              budget,
+            },
+          })
+        }
+        const report = stopped
+          ? { ...stoppedReport(state.generationId ?? 'unknown', stoppedSummary(state, 'transport')), blockedBy: 'transport' as const, stopReason: 'transport' }
+          : { ...unavailableReport(state.generationId, summary), blockedBy: 'transport' as const }
+        return withPaths(observed(report), workspace, state.generationId, cfg.outbox, 'run_evaluation')
+      }
+      if (!compileOnly) {
+        const socProblem = await probeBoundSoc()
+        if (socProblem !== null) {
+          return fail({ ...unavailableReport(state.generationId, socProblem), blockedBy: 'validation' })
+        }
+      }
+      if (exec?.signal?.aborted) {
+        return fail({
+          ...unavailableReport(state.generationId, 'cancelled before a remote attempt'),
+          blockedBy: 'transport',
+        })
+      }
       const connection = await openEvaluationRemote(ctx, connect, cfg, tunnel)
       if ('summary' in connection) return pending(connection.summary)
       const { files } = connection
       const outcome = await runEvaluation({
         files,
         localPackageDir,
-        generationId: state.generationId,
+        generationId: state.generationId ?? 'unknown',
         inbox: cfg.inbox,
         outbox: cfg.outbox,
         timeoutMs: cfg.timeoutSec * 1000,
@@ -861,26 +1008,53 @@ export function apply(
         force,
         compileOnly,
         config: policyOf(config),
+        signal: exec?.signal,
       }).catch(
         error => `remote evaluation interrupted: ${errorMessage(error)}. Check the remote host and rerun run_evaluation.`,
       ).finally(() => files.close().catch(() => {}))
       if (typeof outcome === 'string') return pending(outcome)
-      const { report, state: next, resultWritten, resultsPath = null } = outcome
+      const { report, state: next, resultWritten, resultsPath = null, localFault, admissionFault, cancelled } = outcome
+      if (cancelled || admissionFault || localFault) {
+        const latest = loadState(stateFile)
+        if (!compileOnly && latest.generationId === state.generationId && state.generationId !== null) {
+          saveState(stateFile, {
+            ...latest,
+            pendingSteer: false,
+            steerDelivery: 'owed',
+            lastBlocked: {
+              reason: report.summary,
+              at: new Date().toISOString(),
+              session: owner ?? null,
+              blockedBy: cancelled ? 'transport' : 'validation',
+              budget,
+            },
+          })
+        }
+        return withPaths(observed({ ...report, blockedBy: cancelled ? 'transport' as const : 'validation' as const }),
+          workspace, state.generationId, cfg.outbox, null)
+      }
+      // A dropped connection is not a finished candidate. compile-only diagnostics
+      // never reach this branch's budget update.
       if (report.status === 'error' && !resultWritten) return pending(report.summary)
       if (force && report.runRecord !== undefined) report.runRecord.params.forced = true
       if (compileOnly) return { ...withPaths(report, workspace, state.generationId, cfg.outbox, null, resultsPath, cfg.inbox),
         compileOnly: true }
       const pendingStage = infrastructureFailure(report) ? 'run_evaluation' : null
+      const policy = policyOf(config)
+      const nextStopped = stopReason(next, policy)
       const saved: TaskState = {
         ...next,
         packageHash: currentHash,
         forcedRunsAfterStop: (state.forcedRunsAfterStop ?? 0) + (forcedAfterStop ? 1 : 0),
+        transportStreak: invalidInputFailure(report) ? next.transportStreak : 0,
         pendingStage,
         lastEvaluatedHash: pendingStage ? state.lastEvaluatedHash : currentHash,
         lastResultsPath: resultsPath,
         ownerSessionId: owner ?? state.ownerSessionId ?? null,
         lastSubmission: null,
-        pendingSteer: !forcedAfterStop,
+        pendingSteer: !forcedAfterStop && nextStopped == null && shouldSteer(next, policy),
+        steerDelivery: 'owed',
+        steerReservationId: null,
         steerCount: 0,
         lastSteerAt: 0,
       }
@@ -896,7 +1070,8 @@ export function apply(
       if (prepared && report.correctness.ok) {
         persist({ ...saved, lastSubmission: { status: 'pending' }, pendingSteer: false })
       }
-      const result = await attachSubmission(withPaths(observed(report), workspace, state.generationId, cfg.outbox, pendingStage, resultsPath, cfg.inbox))
+      const presented = nextStopped == null ? report : { ...report, stopReason: nextStopped, blockedBy: 'policy' as const }
+      const result = await attachSubmission(withPaths(observed(presented), workspace, state.generationId, cfg.outbox, pendingStage, resultsPath, cfg.inbox))
       persist({ ...saved, lastSubmission: submissionState(result) })
       return result
     }),
