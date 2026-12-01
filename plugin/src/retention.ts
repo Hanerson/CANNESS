@@ -13,6 +13,7 @@ export async function retainCompletedAttempts(
   kind: 'eval' | 'validation',
   roots: { inbox: string; outbox?: string; generation?: string; current: string; discardCurrent?: boolean; diagnostics?: string },
   keep: number | undefined,
+  signal?: AbortSignal,
 ): Promise<void> {
   if (!retentionEnabled(keep)) return
   try {
@@ -28,7 +29,7 @@ export async function retainCompletedAttempts(
     }
     const python = 'PY=$(command -v python3 || command -v python) || exit 127; '
     const cap = 'if command -v timeout >/dev/null 2>&1; then CAP="timeout --kill-after=5s 20s"; else CAP=""; fi; '
-    await files.exec(`${python}${cap}printf %s ${shellQuote(source)} | base64 -d | $CAP "$PY" - ${args}`)
+    await files.exec(`${python}${cap}printf %s ${shellQuote(source)} | base64 -d | $CAP "$PY" - ${args}`, signal)
   } catch {
     // The result remains available and a later attempt can retry cleanup.
   }

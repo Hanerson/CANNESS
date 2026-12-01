@@ -618,7 +618,7 @@ test('result reads on both exit paths lose to one deadline and cancel does not f
   }
 })
 
-test('a cancelled result read releases the workspace lock and does not spend budget', async () => {
+test('a cancelled result read releases the lock even when remote cleanup cannot finish', async () => {
   const generationId = 'gen-0123abcd'
   const start = (code: number) => {
     const dir = workspaceDir('canness-v1-read-')
@@ -628,6 +628,12 @@ test('a cancelled result read releases the workspace lock and does not spend bud
     saveState(join(dir, '.canness', 'state.json'), { ...emptyState(), generationId, validIterations: 2 })
     const remote = new MemoryRemote()
     const ac = new AbortController()
+    let removals = 0
+    remote.removeFile = async () => {
+      removals += 1
+      return new Promise(() => undefined)
+    }
+    remote.close = () => new Promise(() => undefined)
     let sawRead: () => void = () => {}
     const seen = new Promise<void>(resolve => { sawRead = resolve })
     remote.execHandler = () => ({ code, stdout: '', stderr: '' })
@@ -652,10 +658,10 @@ test('a cancelled result read releases the workspace lock and does not spend bud
       inbox: { get: () => '/in' }, outbox: { get: () => '/out' }, timeoutSec: { get: () => 30 }, pollIntervalMs: { get: () => 1 },
       maxIterations: { get: () => 10 }, maxCompileRetries: { get: () => 3 }, negativeStreakLimit: { get: () => 3 }, convergenceThreshold: { get: () => 0.05 },
     }, async () => remote)
-    return { dir, ac, seen, remote, run: tools.find(tool => tool.name === 'run_evaluation')! }
+    return { dir, ac, seen, remote, removals: () => removals, run: tools.find(tool => tool.name === 'run_evaluation')! }
   }
   for (const code of [0, 124]) {
-    const { dir, ac, seen, remote, run } = start(code)
+    const { dir, ac, seen, remote, removals, run } = start(code)
     const pending = run.execute({}, { signal: ac.signal })
     await seen
     ac.abort()
@@ -665,9 +671,32 @@ test('a cancelled result read releases the workspace lock and does not spend bud
       validIterations: 2, timeouts: 0, pendingSteer: false,
     })
     expect(remote.execCalls).toHaveLength(1)
+    expect(removals()).toBe(0)
     const release = acquireWorkspace(dir)
     release()
   }
+})
+
+test('cancellation interrupts an already running cleanup without discarding the attempt', async () => {
+  const dir = workspaceDir('canness-v1-cleanup-')
+  const remote = new MemoryRemote()
+  const abort = new AbortController()
+  let cleanupStarted = false
+  remote.removeFile = async () => {
+    cleanupStarted = true
+    abort.abort()
+    return new Promise(() => undefined)
+  }
+  remote.execHandler = () => ({ code: 0, stdout: '', stderr: '' })
+  const state = { ...emptyState(), packageHash: 'fixture' }
+  const outcome = await runEvaluation({
+    files: remote, localPackageDir: dir, generationId: 'gen-0123abcd',
+    inbox: '/in', outbox: '/out', timeoutMs: 10, intervalMs: 1,
+    retainAttempts: 1, state, config: policy, signal: abort.signal,
+  })
+  expect(cleanupStarted).toBe(true)
+  expect(outcome.report.status).toBe('timeout')
+  expect(remote.execCalls).toHaveLength(1)
 })
 
 test('two processes take one stale lock and a young fragment is left in place', async () => {

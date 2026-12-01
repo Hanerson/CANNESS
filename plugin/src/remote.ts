@@ -166,12 +166,16 @@ export class MemoryRemote implements RemoteHost {
 }
 
 function rejectAfter<T>(work: Promise<T>, budgetMs: number, signal?: AbortSignal): Promise<T> {
-  if (signal?.aborted) return Promise.reject(new Error('cancelled'))
+  if (signal?.aborted) {
+    void work.catch(() => {})
+    return Promise.reject(new Error('cancelled'))
+  }
   return new Promise((resolve, reject) => {
     let settled = false
     const timer = setTimeout(() => {
       if (settled) return
       settled = true
+      signal?.removeEventListener('abort', onAbort)
       reject(new Error('timeout'))
     }, Math.max(0, budgetMs))
     const onAbort = () => {
@@ -195,6 +199,16 @@ function rejectAfter<T>(work: Promise<T>, budgetMs: number, signal?: AbortSignal
       reject(error)
     })
   })
+}
+
+/** Do not keep the result or the workspace lock behind a remote cleanup operation. */
+export async function bestEffortRemoteCleanup(work: () => Promise<void>, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return
+  try {
+    await rejectAfter(work(), 1_000, signal)
+  } catch {
+    // The remote lease and later retention passes handle unfinished cleanup.
+  }
 }
 
 function monotonicNow(): number {

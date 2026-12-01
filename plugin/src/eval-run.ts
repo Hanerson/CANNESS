@@ -4,7 +4,7 @@ import { join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { admitLiveReport, malformedReport, stoppedReport, timeoutReport, type EvalReport, type JsonValue, type LivePhase } from './report.js'
 import { applyReport, canForceEvaluation, stopReason, type PolicyConfig, type TaskState } from './policy.js'
-import { firstLines, readWithinDeadline, shellQuote, waitForRemoteFile, type ExecResult, type RemoteHost } from './remote.js'
+import { bestEffortRemoteCleanup, firstLines, readWithinDeadline, shellQuote, waitForRemoteFile, type ExecResult, type RemoteHost } from './remote.js'
 import { packageHash, requireFreshBuild } from './package-files.js'
 import { EVALUATION_LEASE_FILE, retainCompletedAttempts, retentionEnabled } from './retention.js'
 
@@ -316,17 +316,19 @@ export async function runEvaluation(input: RunInput): Promise<{
       ...(localFault ? { localFault: true } : {}),
     }
   } finally {
-    // Best-effort: a stale temp script is harmless, a failed cleanup is not a
-    // reason to lose the report above.
-    if (runnerInstalled) await input.files.removeFile(runnerPath).catch(() => {})
+    const limit = AbortSignal.timeout(1_000)
+    const cleanupSignal = input.signal === undefined ? limit : AbortSignal.any([limit, input.signal])
+    if (runnerInstalled && started?.exitConfirmed !== false) {
+      await bestEffortRemoteCleanup(() => input.files.removeFile(runnerPath), cleanupSignal)
+    }
     if (managed) {
       const discardCurrent = started !== undefined && started.exitConfirmed !== false && started.outputExceeded !== true && !keepPackage
       const diagnostics = discardCurrent
         ? (verifiedReport ? started?.stderr : [started?.stderr, started?.stdout].filter(Boolean).join('\n') || summary)
         : undefined
-      await retainCompletedAttempts(input.files, 'eval', {
+      await bestEffortRemoteCleanup(() => retainCompletedAttempts(input.files, 'eval', {
         inbox: input.inbox, outbox: input.outbox, generation, current: `attempt-${token}`, discardCurrent, diagnostics,
-      }, input.retainAttempts)
+      }, input.retainAttempts, cleanupSignal), cleanupSignal)
     }
   }
 }

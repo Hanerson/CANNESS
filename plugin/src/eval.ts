@@ -14,7 +14,7 @@ import { packageHash } from './package-files.js'
 import { describeTunnelFailure, renewTunnel, tunnelHealth, usesCurrentTunnel } from './cannlab/connect.js'
 import { DEFAULT_TOKEN_REF } from './cannlab/constants.js'
 import { createTokenStore } from './cannlab/tokens.js'
-import type { RemoteHost } from './remote.js'
+import { bestEffortRemoteCleanup, type RemoteHost } from './remote.js'
 import { stoppedReport, type EvalReport, type JsonValue } from './report.js'
 import { canForceEvaluation, infrastructureFailure, invalidInputFailure, policyServiceName, shouldSteer, stopReason, targetGap, type PolicyConfig, type StopReason, type TaskState } from './policy.js'
 import { resolveWorkspace, statePath, targetApprovalServiceName, type TargetApprovalSnapshot } from './workspace.js'
@@ -605,7 +605,7 @@ export function apply(
         ...prepared, remoteRoot: cfg.inbox, setEnv: cfg.setEnv, timeoutSec: cfg.timeoutSec,
         device: cfg.device, deviceLock: cfg.deviceLock || undefined, retainAttempts: cfg.retainAttempts,
       })
-    } finally { await connection.files.close().catch(() => {}) }
+    } finally { await bestEffortRemoteCleanup(() => connection.files.close()) }
   }
 
   ctx.tools.register(defineTool({
@@ -881,7 +881,7 @@ export function apply(
           const detail = error instanceof Error ? error.message : 'unknown'
           return `could not confirm the bound SoC before upload (${detail}). The budget was not changed.`
         } finally {
-          await connection.files.close().catch(() => {})
+          await bestEffortRemoteCleanup(() => connection.files.close())
         }
       }
       if (!compileOnly) {
@@ -1011,7 +1011,7 @@ export function apply(
         signal: exec?.signal,
       }).catch(
         error => `remote evaluation interrupted: ${errorMessage(error)}. Check the remote host and rerun run_evaluation.`,
-      ).finally(() => files.close().catch(() => {}))
+      ).finally(() => bestEffortRemoteCleanup(() => files.close()))
       if (typeof outcome === 'string') return pending(outcome)
       const { report, state: next, resultWritten, resultsPath = null, localFault, admissionFault, cancelled } = outcome
       if (cancelled || admissionFault || localFault) {
