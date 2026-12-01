@@ -11,6 +11,11 @@
 - [工具与算子规格参考](reference/tools.md)列出工具、构建 ABI、精度检查和 CANNBench 导出条件。
 - [profile 配置参考](reference/configuration.md)列出插件行、默认值和预算规则。
 
+## 版本升级
+
+- [1.0.0 升级说明](contracts/1.0.0-migration.md)涵盖目标确认、评测恢复和启动诊断。
+- [0.6.0 升级说明](contracts/0.6.0-migration.md)记录工作区和配置迁移。
+
 ## 当前设计
 
 - [插件架构](design/05-plugin-architecture.md)说明 dsh、CANNESS 和远端 runner 的职责，以及状态与产物如何流转。

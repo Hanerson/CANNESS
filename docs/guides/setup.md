@@ -9,7 +9,10 @@
 ```bash
 pnpm --dir plugin install --frozen-lockfile
 pnpm --dir plugin build
+node plugin/lib/health.js
 ```
+
+健康检查输出 `CANNESS_HEALTH`。如果检查失败，根据 `messages` 补齐构建产物或调整插件 peer 依赖版本，再启动 dsh。升级步骤见 [1.0.0 升级说明](../contracts/1.0.0-migration.md)。
 
 ## dsh Web profile
 

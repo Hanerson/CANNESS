@@ -8,7 +8,7 @@
 
 ## 生成、打包与导出
 
-- `submit_spec({ spec, reset?, detected_soc?, confirm_target? })` 校验算子规格并创建 generation。同名算子默认沿用预算，显式 `reset: true` 可重新计数。将远端预检返回的型号作为 `detected_soc`。型号与声明不同，或首次声明可移植目标时，先返回 `requiresConfirmation`、`detected` 和 `declared`。请用户确认目标后传 `confirm_target: true`，再创建 generation。确认会随规格保存在工作区状态及包配置中。
+- `submit_spec({ spec, reset?, detected_soc?, confirm_target? })` 校验算子规格并创建 generation。同名算子默认沿用预算，显式 `reset: true` 可重新计数。将远端预检返回的型号作为 `detected_soc`。型号与声明不同，或首次声明可移植目标时，先返回 `requiresConfirmation`、`detected` 和 `declared`。请用户核对目标并将 `approvalId` 保存到 **设置 → CANNESS → 目标硬件确认**，然后传 `confirm_target: true`，再创建 generation。确认会随规格保存在工作区状态及包配置中。
   - 迁移提示：`target_platform` 现在必须可解析。写 `arch_family`（`ascend910b`/`ascend910_93`/`ascend950`），或用 910B/A3/950 的短名与部件名（`Ascend910B2`、`Ascend910_9362`、`Ascend950PR_9579`）；其它型号（310P、910A 等）请显式声明 `mode: "portable"`，否则 `submit_spec` 与 `export_submission` 都会拒绝。
 - `write_operator({ kernel?, host?, api?, plugin?, provenance? })` 将提供的源码分别写到 `op_kernel/kernel.cpp`、`op_host/host.cpp`、`op_api/api.cpp` 和 `op_plugin/plugin.py`。每次至少提供一层。`provenance` 按层记录 `generated`、`adapted_from` 或 `copied_from`。后两者需要 `source`。如需核对声明的 `sha256`，同时提供工作区相对路径 `sourceFile`。无法读取的来源会标为 `unchecked`。
 - `write_package_file({ path: "golden.h", content })` 设置完整的精度参考，只接受 `golden.h`。它会更新生成目录以及已存在的包副本。之后运行 `build_test_package` 刷新包指纹。
@@ -63,7 +63,7 @@ kernel 入口固定为 `extern "C" __global__ __aicore__ void canness_kernel(...
   返回 `cann.runtime`（检测到容器标记为 `container`，其余为 `unknown`）、`cannVersion`、
   `compilerVersion`、`toolkitHome`、`socVersionEnv` 和 `detectedSoc`。
   对比宿主机的 SSH 端口 22 和容器的本地转发端口 20022 时，先核对 `endpoint`，再核对这些字段。
-- `run_evaluation({ force?, compile_only? })` 上传并评测当前包，返回编译、精度、性能、诊断和路径。相同包已有报告时可能返回 `duplicate: true`。`force: true` 要求重新测量，仍受停止规则约束。`compile_only: true` 只做编译诊断：不消耗评测轮数、不使用精度/性能结果，也不做包哈希门禁（便于在修包前直接试编译）。
+- `run_evaluation({ force?, resume?, compile_only? })` 上传并评测当前包，返回编译、精度、性能、诊断和路径。相同包已有报告时可能返回 `duplicate: true`。`force: true` 要求重新测量，仍受停止规则约束。修复 SSH 或运行环境后，`resume: true` 可解除对应的停机状态并保留评测预算。`compile_only: true` 只做编译诊断：不消耗评测轮数、不使用精度/性能结果，也不做包哈希门禁（便于在修包前直接试编译）。
 - 评测以 `manifest.packageHash` 为唯一放行依据；`.canness/state.json` 里的 `packageHash` 只是上次评测的缓存，不再参与判定。哈希不符时错误会同时给出 manifest、state 与实际值。
 - `fetch_remote_file({ remotePath, localPath? })` 下载远端诊断文件。`remotePath` 必须为绝对路径，可读取配置的 outbox、工作区已知 generation 的 inbox 及允许的 `readRoots`。`localPath` 相对于工作区，默认 `remote-files/<basename>`。
 

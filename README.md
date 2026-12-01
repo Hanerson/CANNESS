@@ -1,9 +1,9 @@
 # CANNESS
 
-[English](README.en.md) · [文档索引](docs/README.md) · [更新日志](CHANGELOG.md) · [0.6.0 升级说明](docs/contracts/0.6.0-migration.md)
+[English](README.en.md) · [文档索引](docs/README.md) · [更新日志](CHANGELOG.md) · [1.0.0 升级说明](docs/contracts/1.0.0-migration.md)
 
 ![CI](https://github.com/Hanerson/CANNESS/actions/workflows/ci.yml/badge.svg)
-![version](https://img.shields.io/badge/version-0.6.0-blue)
+![version](https://img.shields.io/badge/version-1.0.0-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 ![node](https://img.shields.io/badge/node-%E2%89%A524.9-brightgreen)
 
@@ -15,7 +15,7 @@ CANNESS 是面向昇腾 CANN 算子开发的 [DeepSeek Harness](https://github.c
 
 | 能力 | 说明 |
 |---|---|
-| 规格与目标硬件 | `submit_spec` 声明张量契约、属性、性能目标与目标硬件（`pinned` / `portable`）。探测型号与声明不一致时先返回 `declared`/`detected`，由用户确认后才创建 generation。 |
+| 规格与目标硬件 | `submit_spec` 声明张量契约、属性、性能目标与目标硬件（`pinned` / `portable`）。探测型号与声明不一致时先返回 `declared`/`detected`，需要人工确认时，由用户将 `approvalId` 填入设置，再确认并创建 generation。 |
 | 本地预检 | `preflight_evaluation` 校验包指纹、编译真实 `golden.h` 并与独立参考比对、按 dtype 变体做 kernel 语法检查。不占用远端、不消耗评测预算。 |
 | 打包与来源 | `build_test_package` 生成构建契约 v1、`manifest.json`、`run_once.sh`、`config.json` 与来源记录；`sha256` 可对照源文件核验。`lib/` 过期时导出与评测直接拒绝。 |
 | 远端评测 | `run_evaluation` 通过 SSH 上传测试包，在目标机编译、跑精度、采真实 `msprof`。支持设备锁、共享超时预算、断线续跑、同包结果复用和 `compile_only` 诊断。 |
@@ -54,14 +54,14 @@ dsh --profile canness-web
 - **CANNLab**：在连接页完成浏览器授权，选择环境后由插件建立本地转发；主机密钥按托管转发方式处理。
 - **远端目录与设备**：设置 `inbox`、`outbox`、`device` 与 `deviceLock`。临时目录会收到持久性提示，跨环境重启需改用持久路径。
 
-默认使用插件包内的知识库，自定义语料可在 profile 指定绝对路径。完整步骤见[安装与配置](docs/guides/setup.md)，从旧版本升级见[0.6.0 升级说明](docs/contracts/0.6.0-migration.md)。
+默认使用插件包内的知识库，自定义语料可在 profile 指定绝对路径。完整步骤见[安装与配置](docs/guides/setup.md)，从旧版本升级见[1.0.0 升级说明](docs/contracts/1.0.0-migration.md)。
 
 ## 工作流
 
 1. **声明规格。** `submit_spec` 定义输入输出张量、属性、精度容差、性能目标与目标硬件。目标硬件写 `arch_family`，或用 910B / A3 / 950 的短名与部件名；其余型号需显式声明可移植模式。
 2. **写 kernel 并打包。** 用 `write_operator` 写入 kernel（可附 host、API、plugin 源码作为记录），用 `write_package_file` 提供精度参考 `golden.h`，再执行 `build_test_package`。需要表达能力边界时用 `spec.support` 声明 dtype × 属性矩阵与对齐要求。
 3. **本地预检。** `preflight_evaluation` 检查包与 golden；需要核对目标机时传入 `remote: true`，查看端点、运行时环境、CANN 版本与工具链路径。
-4. **远端评测与迭代。** `run_evaluation` 上传并运行测试包，返回编译、精度、性能与诊断；未达标时按策略继续迭代，连接中断后在同一工作区重试当前包。
+4. **远端评测与迭代。** `run_evaluation` 上传并运行测试包，返回编译、精度、性能与诊断；未达标时按策略继续迭代，修复连接或环境后在同一工作区重试当前包。进入 `transport` 或 `infrastructure` 停机状态后，使用 `resume: true` 保留预算并恢复。
 5. **导出与验收。** `export_submission` 产出 CANNBench 工程；在目标环境构建 wheel 并安装后，用 `validate_submission` 或官方任务评测器验证，结果可并入同一份报告。
 
 ## 工作原理

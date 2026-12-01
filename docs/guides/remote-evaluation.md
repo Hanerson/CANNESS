@@ -26,6 +26,8 @@ runner 根据 `setEnv` 或探测结果加载 CANN。设备选择和锁可按[run
 ## 恢复与重测
 
 - 如果结果报告 `pendingStage: "run_evaluation"`，检查 SSH、隧道和 CANN 状态。恢复连接后在同一工作区重试当前包。
+- SSH 或远端运行环境故障会暂停自动续轮。连续两次同类故障进入 `transport` 或 `infrastructure` 停机后，修复环境，再用 `run_evaluation({ resume: true })` 重试同一任务并保留预算。
+- 如果提示目标绑定变化，先通过远端预检核对端点、设备和 SoC，再用 `submit_spec` 重新确认目标并打包。
 - 如果得到 `duplicate: true`，插件返回同一包的已有结果。确认需要新样本后再用 `run_evaluation({ force: true })`。停机仍由[预算策略](../reference/configuration.md#迭代预算与停机)决定。
 - 如果 CANNLab 连接失败，从设置卡重连并检查 `last-connect.log`。若选中的环境已停机，连接流程可尝试启动。配额和实例状态以控制台为准。
 - 如果 `remote.ssh` 已连接但 CANN 检查失败，查看探测到的环境脚本和工具路径。多套 toolkit 并存时设置 `setEnv`，再执行预检。

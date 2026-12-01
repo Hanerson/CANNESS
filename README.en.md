@@ -1,9 +1,9 @@
 # CANNESS
 
-[简体中文](README.md) · [Documentation](docs/README.md) · [Changelog](CHANGELOG.md) · [0.6.0 migration](docs/contracts/0.6.0-migration.md)
+[简体中文](README.md) · [Documentation](docs/README.md) · [Changelog](CHANGELOG.md) · [1.0.0 migration](docs/contracts/1.0.0-migration.md)
 
 ![CI](https://github.com/Hanerson/CANNESS/actions/workflows/ci.yml/badge.svg)
-![version](https://img.shields.io/badge/version-0.6.0-blue)
+![version](https://img.shields.io/badge/version-1.0.0-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 ![node](https://img.shields.io/badge/node-%E2%89%A524.9-brightgreen)
 
@@ -16,7 +16,7 @@ fingerprint and a remote report instead of logs scattered across one-off scripts
 
 | Area | What it does |
 |---|---|
-| Specification and target | `submit_spec` declares tensor contracts, attributes, the performance goal and the target hardware (`pinned` / `portable`). When the detected SoC disagrees with the declaration, the tool returns `declared`/`detected` and waits for the user's confirmation before creating a generation. |
+| Specification and target | `submit_spec` declares tensor contracts, attributes, the performance goal and the target hardware (`pinned` / `portable`). When the detected SoC disagrees with the declaration, the tool returns `declared`/`detected` and waits for the user to save the `approvalId` in settings before confirming. |
 | Local preflight | `preflight_evaluation` checks the package fingerprint, compiles the real `golden.h` against independent reference vectors and runs a per-dtype kernel syntax check. Remote budget is untouched. |
 | Packaging and provenance | `build_test_package` renders build contract v1, `manifest.json`, `run_once.sh`, `config.json` and provenance records; declared `sha256` values can be verified against source files. A stale `lib/` makes export and evaluation refuse to run. |
 | Remote evaluation | `run_evaluation` uploads the package over SSH, compiles on the target, checks correctness and samples real `msprof` data. It supports device locks, one shared timeout budget, resume after interruption, duplicate reuse and `compile_only` diagnostics. |
@@ -61,7 +61,7 @@ Use your own absolute checkout path. Then open **Settings → CANNESS**:
   as non-persistent; use a durable path if artifacts must survive an environment restart.
 
 The bundled knowledge base is used by default; a custom corpus can be pointed at by absolute path in the profile. See the
-[setup guide](docs/guides/setup.md) and the [0.6.0 migration note](docs/contracts/0.6.0-migration.md) for upgrades.
+[setup guide](docs/guides/setup.md) and the [1.0.0 migration note](docs/contracts/1.0.0-migration.md) for upgrades.
 
 ## Workflow
 
@@ -75,7 +75,7 @@ The bundled knowledge base is used by default; a custom corpus can be pointed at
    endpoint, the runtime environment, the CANN version and the toolchain paths on the target.
 4. **Evaluate and iterate.** `run_evaluation` uploads and runs the package and returns build, accuracy, performance and
    diagnostics. Unmet targets continue under the policy; after an interruption, retry the same package in the same
-   workspace.
+   workspace. After a `transport` or `infrastructure` stop, use `resume: true` to retry with the existing budget.
 5. **Export and validate.** `export_submission` produces the CANNBench project. Build the wheel in the target
    environment and install it, then validate with `validate_submission` or the official task evaluator; results can be
    attached to the same report.

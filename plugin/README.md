@@ -1,6 +1,6 @@
 # dsh-canness
 
-The [CANNESS](../README.en.md) plugin package for DeepSeek Harness. It provides operator generation, local packaging and checks, remote Ascend NPU evaluation, and CANNBench export.
+The [CANNESS](../README.en.md) 1.0.0 plugin package for DeepSeek Harness. It provides operator generation, local packaging and checks, remote Ascend NPU evaluation, and CANNBench export.
 
 ## Build and load
 
@@ -11,12 +11,15 @@ pnpm install --frozen-lockfile
 pnpm check
 pnpm test
 pnpm build
+node lib/health.js
 pnpm kb:validate
 ```
 
 Link this directory into a dsh profile with `dsh plugin --profile canness-web add "/absolute/path/to/CANNESS/plugin"`. The Web profile provides the CANNESS settings card and the CANNLab connection service. See the [setup guide](../docs/guides/setup.md) for profile creation, path resolution, and credentials.
 
 dsh loads `lib/`. Rebuild and reload after editing `src/`. The next tool call reads changes to knowledge entries and package templates from disk.
+
+The health command reports `CANNESS_HEALTH` with the status of the built bundles and installed peer ABI. See the [1.0.0 upgrade guide](../docs/contracts/1.0.0-migration.md) for target approval and evaluation recovery.
 
 ## Tool groups
 
