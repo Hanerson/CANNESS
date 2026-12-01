@@ -9,13 +9,15 @@ import { carrySources, hasKernelSource, sameSourceContract, writePartialOperator
 import { newGenerationId } from './ids.js'
 import { buildTestPackage, checkKernelEntry, contractFingerprint, KERNEL_ENTRY, LAYER_FILES, packageHash, repairPackage } from './package-files.js'
 import { parseProvenance, verifyOrigin } from './provenance.js'
-import { emptyState } from './policy.js'
+import { emptyState, stopReason } from './policy.js'
 import { compareTargetPlatform, parseSpec } from './spec.js'
 import { saveState, writeStateJson } from './state-file.js'
 import { assertTaskOwnership, claimTaskOwnership, taskSessionId } from './task-ownership.js'
 import { clearPendingTargetReview, setPendingTargetReview } from './target-review.js'
 import { automaticExportCompatibility, exportSubmission } from './submission.js'
+import { effectiveDevice } from './device.js'
 import { resolveWorkspace, statePath, targetApprovalServiceName, type TargetApprovalSnapshot } from './workspace.js'
+import { acquireWorkspace } from './workspace-lock.js'
 
 export const name = 'canness-generator'
 export const inject = ['tools']
@@ -76,6 +78,8 @@ export function apply(ctx: Context, config: Config): void {
     },
     async execute(args, exec) {
       const workspace = resolveWorkspace(config.workspace, exec)
+      const release = acquireWorkspace(workspace)
+      try {
       const path = statePath(workspace)
       const prior = assertTaskOwnership(path, 'submit_spec', exec)
       const spec = parseSpec(args.spec)
@@ -121,6 +125,25 @@ export function apply(ctx: Context, config: Config): void {
         && prior.generationId !== null
         && prior.spec !== null
         && prior.spec.operator_name === spec.operator_name
+      const equivalent = carriedOver && prior.spec !== null && sameSourceContract(prior.spec, spec)
+        && prior.spec.performance_target.target_us === spec.performance_target.target_us
+        && prior.spec.performance_target.metric === spec.performance_target.metric
+      const observedStop = equivalent ? stopReason(prior, {
+        maxIterations: Number.MAX_SAFE_INTEGER,
+        maxCompileRetries: Number.MAX_SAFE_INTEGER,
+        negativeStreakLimit: Number.MAX_SAFE_INTEGER,
+        convergenceThreshold: 0.05,
+      }) : null
+      const heldStop = !equivalent ? null
+        : observedStop === 'targetMet' || observedStop === 'stalled' || observedStop === 'converged' ? observedStop
+          : prior.heldStop ?? null
+      const confirmedSoc = spec.target_platform.confirmation?.detectedSoc
+      const evaluationBinding = settings ? {
+        endpoint: settings.endpoint,
+        device: effectiveDevice(settings.device),
+        hostFingerprint: settings.hostFingerprint ?? '',
+        soc: typeof confirmedSoc === 'string' ? confirmedSoc : '',
+      } : carriedOver ? prior.evaluationBinding ?? null : null
       const carriedLayers = prior.generationId !== null && prior.spec !== null
         && sameSourceContract(prior.spec, spec)
         ? carrySources(workspace, prior.generationId, generationId) : false
@@ -137,6 +160,8 @@ export function apply(ctx: Context, config: Config): void {
               validIterations: prior.validIterations,
               compileRetries: prior.compileRetries,
               timeouts: prior.timeouts,
+              infrastructureStreak: prior.infrastructureStreak ?? 0,
+              transportStreak: prior.transportStreak ?? 0,
               negativeStreak: prior.negativeStreak,
               bestKernelTimeUs: prior.bestKernelTimeUs,
               previousPassKernelTimeUs: prior.previousPassKernelTimeUs,
@@ -156,11 +181,15 @@ export function apply(ctx: Context, config: Config): void {
         spec,
         requireSubmission: prior.spec?.operator_name === spec.operator_name && prior.requireSubmission === true,
         targetRelaxedUs: relaxedTargetFromUs,
+        heldStop,
+        evaluationBinding,
         // A fresh generation owes nothing until it has been evaluated, and it
         // keeps the owner recorded above so the loop still knows whose task it
         // is — otherwise a resubmission would silently orphan the task and the
         // loop would fall silent for the session that owns it.
         pendingSteer: false,
+        steerDelivery: 'owed',
+        steerReservationId: null,
       })
       return {
         generationId,
@@ -172,6 +201,7 @@ export function apply(ctx: Context, config: Config): void {
         ...automaticExportCompatibility(spec),
         relaxedTargetFromUs,
       }
+      } finally { release() }
     },
   }))
   ctx.tools.register(defineTool({

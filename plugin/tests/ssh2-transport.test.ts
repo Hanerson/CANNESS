@@ -171,6 +171,36 @@ test.each([undefined, 'TERM'])('exec reports an unknown exit status as a failure
   })
 })
 
+test('exec stops a stream that exceeds the byte cap', async () => {
+  const channel = fakeChannel()
+  const pending = shellFromClient(fakeShellClient(channel), 4).exec('cat')
+  channel.emit('data', Buffer.from('12345'))
+  channel.emit('exit', 0)
+  channel.emit('close')
+  const result = await pending
+  expect(result).toMatchObject({
+    code: 1,
+    exitConfirmed: false,
+    outputExceeded: true,
+    stdout: expect.stringContaining('truncated: stdout'),
+  })
+})
+
+test('exec keeps a real exit when the byte cap trips after it', async () => {
+  const channel = fakeChannel()
+  const pending = shellFromClient(fakeShellClient(channel), 4).exec('cat')
+  channel.emit('exit', 0)
+  channel.emit('data', Buffer.from('12345'))
+  channel.emit('close')
+  const result = await pending
+  expect(result).toMatchObject({
+    code: 0,
+    outputExceeded: true,
+    stdout: expect.stringContaining('truncated: stdout'),
+  })
+  expect(result.exitConfirmed).toBeUndefined()
+})
+
 test('exec preserves an explicit success and surfaces channel errors', async () => {
   const channel = fakeChannel()
   const pending = shellFromClient(fakeShellClient(channel)).exec('true')

@@ -292,11 +292,11 @@ test('unchanged package reuses the report without SSH; changed code and force ru
     async () => { connections += 1; return remote })
   const tool = ctx.toolsRegistered[0]!
   const first = tool.execute({})
-  const overlapping = tool.execute({})
+  await expect(tool.execute({})).rejects.toThrow(/already being evaluated/)
   const firstValue = await first as { resultsPath: string }
   expect(connections).toBe(1)
   const valid = loadState(statePath).validIterations
-  const duplicate = await overlapping as EvalReport
+  const duplicate = await tool.execute({}) as EvalReport
   expect(duplicate).toMatchObject({ status: 'perf_fail', duplicate: true, resultsPath: firstValue.resultsPath })
   expect(connections).toBe(1)
   expect(loadState(statePath)).toMatchObject({ validIterations: valid, pendingSteer: false })
@@ -350,8 +350,8 @@ test('run_evaluation closes after a poll timeout and does not connect when alrea
     async () => timedRemote.files)
   const timedOut = await timeoutCtx.toolsRegistered[0]!.execute({})
   expect(timedOut).toMatchObject({ status: 'timeout' })
-  // One immediate read after the runner, one poll before the zero budget expires, then cleanup.
-  expect(timeoutEvents).toEqual(['upload', 'read', 'read', 'remove', 'close'])
+  // The runner's own read still happens. A zero poll budget must not start another read that can hang.
+  expect(timeoutEvents).toEqual(['upload', 'read', 'remove', 'close'])
 
   const stoppedEvents: string[] = []
   const stopped = readyPackage()
@@ -461,7 +461,11 @@ test('device unavailability allows a same-package retry without spending an iter
       ...(attempts === 1 ? { runRecord: {
         timestamp: '2026-11-27T00:00:00Z', host: 'test', toolchain: 'test', durationMs: 1,
         params: { failureKind: 'device_unavailable' },
-      } } : {}),
+      } } : {
+        compile: { ok: true, log: '' },
+        correctness: { ok: true, maxRelativeError: 0 },
+        performance: { kernelTimeUs: 10, targetUs: 50 },
+      }),
     }
     remote.files.set(`${outbox}/${pkg.generationId}/results.json`, Buffer.from(JSON.stringify(report)))
     return { code: 0, stdout: '', stderr: '' }
@@ -471,6 +475,8 @@ test('device unavailability allows a same-package retry without spending an iter
   const run = ctx.toolsRegistered[0]!
   expect(await run.execute({})).toMatchObject({ status: 'error', pendingStage: 'run_evaluation' })
   expect(loadState(stateFile).validIterations).toBe(0)
+  expect(loadState(stateFile).infrastructureStreak).toBe(1)
+  expect(shouldSteer(loadState(stateFile), policy)).toBe(false)
   expect(await run.execute({})).toMatchObject({ status: 'pass' })
   expect(loadState(stateFile).validIterations).toBe(1)
   expect(attempts).toBe(2)
@@ -482,6 +488,7 @@ test('required submission does not stop on a kernel pass until the export is val
   const remote = new MemoryRemote()
   remote.appearOnRead(evaluationResultPath(pkg.generationId), Buffer.from(JSON.stringify({
     ...failReport('pass'), generationId: pkg.generationId,
+    compile: { ok: true, log: '' },
     correctness: { ok: true, maxRelativeError: 0 }, performance: { kernelTimeUs: 1, targetUs: 2 },
   })), 1)
   const ctx = fakeCtx()
@@ -551,6 +558,7 @@ test('a completed kernel report is durable while submission validation is still 
   }
   remote.appearOnRead(evaluationResultPath(pkg.generationId), Buffer.from(JSON.stringify({
     ...failReport('pass'), generationId: pkg.generationId,
+    compile: { ok: true, log: '' },
     correctness: { ok: true, maxRelativeError: 0 }, performance: { kernelTimeUs: 1, targetUs: 2 },
   })), 1)
   const ctx = fakeCtx()
@@ -777,6 +785,43 @@ test('a stale CANNLab forward leaves the package ready to resume without spendin
     status: 'perf_fail', summary: 'evaluation ran', pendingStage: null,
   })
   expect(loadState(stateFile)).toMatchObject({ pendingStage: null, validIterations: 1 })
+})
+
+test('repeated connection refusals stop before another SSH attempt', async () => {
+  const pkg = readyPackage()
+  let calls = 0
+  const ctx = fakeCtx()
+  evalPlugin.apply(ctx as never, evalConfig(pkg.workspace, {
+    host: vol('127.0.0.1'), port: vol(20022), privateKeyPath: vol(keyFile(pkg.workspace)),
+  }), async () => {
+    calls += 1
+    throw new Error('connect ECONNREFUSED')
+  })
+  const run = ctx.toolsRegistered.find(tool => tool.name === 'run_evaluation')!
+  const first = await run.execute({})
+  expect(first).toMatchObject({ status: 'error', blockedBy: 'transport' })
+  expect(first).not.toHaveProperty('stopReason')
+  expect(calls).toBe(3)
+  const second = await run.execute({})
+  expect(second).toMatchObject({ status: 'error', blockedBy: 'transport', stopReason: 'transport' })
+  expect((second as { summary: string }).summary).toContain('stopped: transport')
+  const afterSecond = calls
+  const third = await run.execute({})
+  expect(third).toMatchObject({ blockedBy: 'policy', stopReason: 'transport' })
+  expect(calls).toBe(afterSecond)
+})
+
+test('a corrupt state file does not throw out of the loop listeners', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'canness-plugin-'))
+  mkdirSync(join(workspace, '.canness'), { recursive: true })
+  writeFileSync(join(workspace, '.canness', 'state.json'), '{')
+  const lp = fakeCtx()
+  loop.apply(lp as never, { workspace, ...policy })
+  const stopping = lp.listeners.find(item => item.event === 'agent/turn-stopping')!
+  const pre = lp.listeners.find(item => item.event === 'agent/pre-step')!
+  expect(() => stopping.fn({ agent: { session: { id: 'a' }, steer() {} } })).not.toThrow()
+  await expect(pre.fn({ agent: { session: { id: 'a' } } }, async () => ({ kind: 'enter', messages: [] })))
+    .resolves.toMatchObject({ kind: 'enter' })
 })
 
 test('preflight validates the local package without dialing or writing a result', async () => {

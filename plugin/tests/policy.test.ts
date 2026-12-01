@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import { malformedReport, parseReport, timeoutReport, type EvalReport } from '../src/report.ts'
 import {
-  applyReport, condenseCompileLog, emptyState, enhancementBlock, isStalled, shouldSteer, stopReason,
+  applyReport, canForceEvaluation, condenseCompileLog, emptyState, enhancementBlock, isStalled, shouldSteer, stopReason,
   type PolicyConfig,
 } from '../src/policy.ts'
 
@@ -49,17 +49,84 @@ test('two timeouts stop', () => {
   expect(stopReason(state, config)).toBe('timeouts')
 })
 
-test('typed infrastructure errors do not spend an iteration or a timeout', () => {
-  const initial = emptyState()
-  const error = report({
+function infrastructure(over: Partial<EvalReport> = {}): EvalReport {
+  return report({
     status: 'error',
     runRecord: {
       timestamp: '2026-11-30T00:00:00Z', host: 'fixture', toolchain: 'fixture', durationMs: 1,
       params: { failureKind: 'infrastructure' },
     },
+    ...over,
   })
-  expect(applyReport(initial, error)).toMatchObject({ validIterations: 0, timeouts: 0, compileRetries: 0 })
+}
+
+test('typed infrastructure errors do not spend an iteration or a timeout', () => {
+  const initial = emptyState()
+  expect(applyReport(initial, infrastructure())).toMatchObject({ validIterations: 0, timeouts: 0, compileRetries: 0, infrastructureStreak: 1 })
   expect(applyReport(initial, report({ status: 'error' })).validIterations).toBe(1)
+})
+
+test('the first infrastructure failure pauses continuation and the second cannot be forced', () => {
+  let state = applyReport(emptyState(), infrastructure())
+  expect(stopReason(state, config)).toBeNull()
+  expect(shouldSteer(state, config)).toBe(false)
+  state = applyReport(state, infrastructure())
+  expect(state.infrastructureStreak).toBe(2)
+  expect(stopReason(state, config)).toBe('infrastructure')
+  expect(shouldSteer(state, config)).toBe(false)
+  expect(canForceEvaluation(state, config)).toBe(false)
+})
+
+test('a later compile failure clears the infrastructure streak', () => {
+  const once = applyReport(emptyState(), infrastructure())
+  const next = applyReport(once, report({ status: 'compile_fail' }))
+  expect(next.infrastructureStreak).toBe(0)
+  expect(next.compileRetries).toBe(1)
+  expect(shouldSteer(next, config)).toBe(true)
+})
+
+test('a measured pass that failed correctness is not a pass', () => {
+  const parsed = parseReport({
+    status: 'pass',
+    generationId: 'gen-1',
+    performance: { kernelTimeUs: 1, targetUs: 10 },
+    correctness: { ok: false, maxRelativeError: 1 },
+  })
+  expect(parsed.status).toBe('error')
+  expect(parsed.summary).toContain('correctness.ok')
+  const folded = applyReport(emptyState(), parsed)
+  expect(stopReason(folded, config)).toBeNull()
+  expect(shouldSteer(folded, config)).toBe(true)
+})
+
+test('an empty pass without a kernel time stays a pass for older results', () => {
+  expect(parseReport({ status: 'pass', summary: 'ok' }).status).toBe('pass')
+  expect(parseReport(null).status).toBe('error')
+  expect(parseReport('').status).toBe('error')
+  expect(parseReport([]).status).toBe('error')
+})
+
+test('a corrupt kernel-time window does not throw', () => {
+  const state = {
+    ...emptyState(),
+    recentKernelTimeUs: 'nope' as unknown as number[],
+    lastReport: report({ status: 'perf_fail' }),
+  }
+  expect(() => stopReason(state, config)).not.toThrow()
+  expect(() => enhancementBlock(state, config)).not.toThrow()
+})
+
+test('a non-finite iteration counter fails closed', () => {
+  expect(stopReason({ ...emptyState(), validIterations: Number.NaN }, config)).toBe('maxIterations')
+  expect(stopReason({ ...emptyState(), transportStreak: 2 }, config)).toBe('transport')
+  expect(shouldSteer({ ...emptyState(), transportStreak: 2, pendingSteer: true, lastReport: report({ status: 'error' }) }, config)).toBe(false)
+})
+
+test('a non-finite budget does not disable the iteration ceiling', () => {
+  const state = applyReport(emptyState(), report({ status: 'accuracy_fail' }))
+  expect(stopReason(state, { ...config, maxIterations: Number.NaN })).toBeNull()
+  const spent = { ...state, validIterations: 10 }
+  expect(stopReason(spent, { ...config, maxIterations: Number.NaN })).toBe('maxIterations')
 })
 
 test('a passing kernel at or under target stops as targetMet', () => {

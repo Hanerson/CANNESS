@@ -1,4 +1,4 @@
+# Source checkout. The published tarball vendors ssh2 with no install script and no
+# optional native dependencies, so a consumer profile does not list ssh2 or cpu-features.
 allowBuilds:
-  cpu-features: true
   esbuild: true
-  ssh2: true

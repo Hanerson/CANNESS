@@ -67,11 +67,17 @@ test('a changed package is rejected before any remote upload', async () => {
   writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ packageHash: packageHash(dir) }))
   writeFileSync(join(dir, 'main.cpp'), '// modified after package assembly')
   const remote = new MemoryRemote()
-  await expect(runEvaluation({
+  const outcome = await runEvaluation({
     files: remote, localPackageDir: dir, generationId: 'gen-drift',
     inbox: '/in', outbox: '/out', timeoutMs: 1000, intervalMs: 1000,
     state: emptyState(), config,
-  })).rejects.toThrow('package changed after build_test_package')
+  })
+  expect(outcome.localFault).toBe(true)
+  expect(outcome.report.status).toBe('error')
+  expect(outcome.report.summary).toContain('package changed after build_test_package')
+  expect(outcome.state.validIterations).toBe(0)
+  expect(outcome.state.compileRetries).toBe(0)
+  expect(remote.execCalls).toHaveLength(0)
   expect(remote.files.size).toBe(0)
 })
 

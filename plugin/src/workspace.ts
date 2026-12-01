@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 
 /**
@@ -19,7 +20,17 @@ export function resolveWorkspace(configured: string | undefined, context?: unkno
   const session = (context as { agent?: { session?: { cwd?: unknown; header?: { cwd?: unknown } } } } | undefined)?.agent?.session
   const cwd = [session?.cwd, session?.header?.cwd].find(value => typeof value === 'string' && isAbsolute(value))
   const base = typeof cwd === 'string' && isAbsolute(cwd) ? cwd : process.cwd()
-  return configured ? resolve(base, configured) : base
+  return canonicalWorkspace(configured ? resolve(base, configured) : base)
+}
+
+/** One identity for a workspace, including directory junctions and symlinks. */
+export function canonicalWorkspace(workspace: string): string {
+  const resolved = resolve(workspace)
+  try {
+    return realpathSync(resolved)
+  } catch {
+    return resolved
+  }
 }
 
 export function statePath(workspace: string): string {
@@ -29,6 +40,8 @@ export function statePath(workspace: string): string {
 export interface TargetApprovalSnapshot {
   approval: string
   endpoint: string
+  device: string
+  hostFingerprint: string
 }
 
 export function targetApprovalServiceName(workspace?: string): string {

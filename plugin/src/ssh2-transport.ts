@@ -234,7 +234,13 @@ interface DialClient {
 export interface ShellChannel {
   on(event: 'data' | 'exit' | 'close' | 'error', listener: (...args: any[]) => void): unknown
   stderr: { on(event: 'data', listener: (...args: any[]) => void): unknown }
+  destroy?: () => void
 }
+
+/** A legal 8 MiB download is base64 on the wire, plus a short diagnostic. */
+export const LEGAL_DOWNLOAD_BYTES = 8 * 1024 * 1024
+/** Bound for one exec stream. Above this a runaway remote can exhaust the process. */
+export const STREAM_BYTE_CAP = Math.ceil(LEGAL_DOWNLOAD_BYTES / 3) * 4 + 64 * 1024
 
 export interface ShellClient {
   exec(command: string, callback: (err: Error | undefined, stream: ShellChannel) => void): void
@@ -245,10 +251,14 @@ export interface RemoteClient extends DialClient {
 }
 
 /** Wraps `client.exec` into one promise per command: stdout/stderr collected, exit code kept. */
-export function shellFromClient(client: ShellClient): RemoteShell {
+export function shellFromClient(client: ShellClient, byteCap = STREAM_BYTE_CAP): RemoteShell {
   return {
-    exec(command) {
+    exec(command, signal?: AbortSignal) {
       return new Promise<ExecResult>((resolve, reject) => {
+        if (signal?.aborted) {
+          resolve({ code: 1, stdout: '', stderr: 'cancelled', exitConfirmed: false })
+          return
+        }
         client.exec(command, (error, stream) => {
           if (error) {
             reject(error)
@@ -256,31 +266,77 @@ export function shellFromClient(client: ShellClient): RemoteShell {
           }
           let stdout = ''
           let stderr = ''
+          let stdoutBytes = 0
+          let stderrBytes = 0
+          let truncated = false
           let code: number | undefined
-          let signal: string | undefined
+          let exitSignalName: string | undefined
           let settled = false
           const finish = (closeCode?: number | null) => {
             if (settled) return
             settled = true
-            const exitCode = code ?? (signal === undefined && typeof closeCode === 'number' ? closeCode : undefined)
-            const diagnostic = signal ? `SSH command terminated by ${signal}` : 'SSH channel closed without an exit status'
+            if (truncated) {
+              resolve({
+                code: code ?? 1,
+                stdout,
+                stderr: [stderr.trimEnd(), `command output exceeded ${byteCap} bytes`].filter(Boolean).join('\n'),
+                // A local cap is not a remote exit. Cleanup may run only after one.
+                ...(code === undefined ? { exitConfirmed: false } : {}),
+                outputExceeded: true,
+              })
+              return
+            }
+            const exitCode = code ?? (exitSignalName === undefined && typeof closeCode === 'number' ? closeCode : undefined)
+            const diagnostic = exitSignalName ? `SSH command terminated by ${exitSignalName}` : 'SSH channel closed without an exit status'
             resolve({ code: exitCode ?? 1, stdout, stderr: exitCode === undefined
               ? [stderr.trimEnd(), diagnostic].filter(Boolean).join('\n') : stderr,
               ...(exitCode === undefined ? { exitConfirmed: false } : {}),
             })
           }
-          stream.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8') })
-          stream.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8') })
+          const overflow = (which: 'stdout' | 'stderr') => {
+            if (truncated) return
+            truncated = true
+            const note = `\n[truncated: ${which} exceeded ${byteCap} bytes]\n`
+            if (which === 'stdout') stdout += note
+            else stderr += note
+            stream.destroy?.()
+            finish()
+          }
+          stream.on('data', (chunk: Buffer) => {
+            if (truncated) return
+            if (stdoutBytes + chunk.length > byteCap) {
+              overflow('stdout')
+              return
+            }
+            stdoutBytes += chunk.length
+            stdout += chunk.toString('utf8')
+          })
+          stream.stderr.on('data', (chunk: Buffer) => {
+            if (truncated) return
+            if (stderrBytes + chunk.length > byteCap) {
+              overflow('stderr')
+              return
+            }
+            stderrBytes += chunk.length
+            stderr += chunk.toString('utf8')
+          })
           stream.on('exit', (exitCode: number | null, exitSignal?: string) => {
             if (typeof exitCode === 'number') code = exitCode
-            else signal = exitSignal
+            else exitSignalName = exitSignal
           })
           stream.on('close', finish)
           stream.on('error', (streamError: Error) => {
-            if (settled) return
+            if (settled || truncated) return
             settled = true
             reject(streamError)
           })
+          const onAbort = () => {
+            if (settled) return
+            settled = true
+            stream.destroy?.()
+            resolve({ code: 1, stdout, stderr: [stderr.trimEnd(), 'cancelled'].filter(Boolean).join('\n'), exitConfirmed: false })
+          }
+          signal?.addEventListener('abort', onAbort, { once: true })
         })
       })
     },
