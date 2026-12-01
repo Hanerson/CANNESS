@@ -22,7 +22,7 @@ bundle 配置以 [cordis.patch.yml](../../plugin/cordis.patch.yml) 与各插件�
 - `inbox`、`outbox` 采用 bundle 的 `/tmp/canness-a/inbox` 与 `/tmp/canness-a/outbox`，可改为账号可写的远端绝对路径。
 - `timeoutSec` 默认 `1800` 秒，runner 在自检、构建、运行和 profiler 阶段共用该预算，远端外层给结束与写报告留出余量。提交验收也从配置读取时限，通过独立的 `--timeout-sec` 执行。`pollIntervalMs` 默认 `2000` 毫秒。
 - `setEnv` 默认空，由 runner 探测 CANN 环境脚本。多套工具链可用显式路径固定版本。
-- `device` 可指定一个远端设备编号，例如 `"7"`。`deviceLock` 可指定同一设备使用的远端共享锁路径。留空时读取远端 `CANNESS_ASCEND_VISIBLE_DEVICES` 和 `CANNESS_DAVINCI_LOCK`，再回退到设备 7 或所选设备对应的 `/tmp/canness/davinci<ID>.lock`。正式评测、提交验收和独立探针使用同一组设置。
+- `device` 可指定一个远端设备编号，例如 `"7"`。留空时插件使用 profile 的 `defaultDevice`，默认是设备 7。目标确认、预检、正式评测、提交验收和独立探针显式传递这个设备号。`deviceLock` 留空时，远端使用 `CANNESS_DAVINCI_LOCK` 或所选设备对应的 `/tmp/canness/davinci<ID>.lock`。直接调用远端 runner 且未指定设备时，仍可使用 `CANNESS_ASCEND_VISIBLE_DEVICES` 选择设备。
 - `readRoots` 默认放行 `/usr/local/Ascend`，可在设置卡编辑 JSON 数组。`[]` 表示清空这一配置项。
   从显式 `setEnv` 可推导版本目录或脚本所在目录。读取更高层的兄弟目录时，还会在远端向上查找最近的
   `bin/bisheng` 或 `version.info` 以确认安装根。读取时检查规范路径和符号链接边界，`/` 永远不放行。

@@ -145,6 +145,10 @@ const defaultTunnelProbe: TunnelProbe = {
   ),
 }
 
+function configuredDevice(config: Config): string {
+  return effectiveDevice(config.device?.get?.(), config.defaultDevice?.get?.().trim() || DEFAULT_ASCEND_DEVICE)
+}
+
 /** One consistent read of the volatile fields, captured when an operation starts. */
 function snapshot(config: Config) {
   return {
@@ -161,9 +165,8 @@ function snapshot(config: Config) {
     timeoutSec: config.timeoutSec.get(),
     pollIntervalMs: config.pollIntervalMs.get(),
     setEnv: config.setEnv?.get?.() ?? '',
-    device: config.device?.get?.() ?? '',
+    device: configuredDevice(config),
     observedSoc: config.observedSoc?.get?.().trim() ?? '',
-    defaultDevice: config.defaultDevice?.get?.().trim() || DEFAULT_ASCEND_DEVICE,
     deviceLock: config.deviceLock?.get?.() ?? '',
     readRoots: [...(config.readRoots?.get?.() ?? []), ...toolkitRoots(config.setEnv?.get?.() ?? '')],
     retainAttempts: config.retainAttempts?.get?.(),
@@ -179,9 +182,8 @@ function bindingProblem(binding: TaskState['evaluationBinding'], cfg: ReturnType
   if (binding == null || binding.endpoint === '') return null
   const endpoint = `${cfg.host}:${cfg.port}`
   const boundDevice = effectiveDevice(binding.device, DEFAULT_ASCEND_DEVICE)
-  const currentDevice = effectiveDevice(cfg.device, cfg.defaultDevice || DEFAULT_ASCEND_DEVICE)
   const socDrift = binding.soc !== '' && cfg.observedSoc !== '' && binding.soc !== cfg.observedSoc
-  if (binding.endpoint === endpoint && boundDevice === currentDevice
+  if (binding.endpoint === endpoint && boundDevice === cfg.device
     && (binding.hostFingerprint === '' || binding.hostFingerprint === cfg.hostFingerprint)
     && !socDrift) return null
   return `evaluation target no longer matches the confirmed binding (${binding.endpoint}, device ${boundDevice}, soc ${binding.soc || 'unset'}). Reconfirm with submit_spec before uploading. The budget was not changed.`
@@ -589,7 +591,7 @@ export function apply(
     ctx.provide?.(approvalService, (): TargetApprovalSnapshot => ({
       approval: config.targetApproval?.get?.().trim() ?? '',
       endpoint: `${config.host.get()}:${config.port.get()}`,
-      device: effectiveDevice(config.device?.get?.() ?? '', config.defaultDevice?.get?.().trim() || DEFAULT_ASCEND_DEVICE),
+      device: configuredDevice(config),
       hostFingerprint: config.hostFingerprint?.get?.() ?? '',
     }))
   }
@@ -869,7 +871,7 @@ export function apply(
         }
         try {
           const facts = await preflightToolchain(
-            connection.files, cfg.setEnv, effectiveDevice(cfg.device, cfg.defaultDevice), cfg.deviceLock,
+            connection.files, cfg.setEnv, cfg.device, cfg.deviceLock,
           )
           const detected = facts !== null && typeof facts === 'object' && !Array.isArray(facts)
             && typeof (facts as { detectedSoc?: unknown }).detectedSoc === 'string'

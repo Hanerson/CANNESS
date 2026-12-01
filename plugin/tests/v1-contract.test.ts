@@ -958,6 +958,17 @@ test('binding drift blocks a new eval and a cache hit that would upload', async 
   writeFileSync(join(confirmed, 'packages', next.generationId!, 'manifest.json'), '{}')
   expect(await confirmedRun.execute({})).toMatchObject({ status: 'pass' })
   expect(confirmedDials).toBe(1)
+  expect(remote.execCalls.find(command => command.includes(`--generation '${next.generationId}'`))).toContain("--device '3'")
+  const confirmedExport = join(confirmed, 'exported')
+  mkdirSync(confirmedExport)
+  writeFileSync(join(confirmedExport, 'build.sh'), script)
+  writeFileSync(join(confirmedExport, 'provenance.json'), JSON.stringify({
+    generationId: next.generationId,
+    packageHash: packageHash(join(confirmed, 'packages', next.generationId!)),
+    files: { 'build.sh': createHash('sha256').update(script).digest('hex') },
+  }))
+  await confirmedRun.execute({ submission: { source_dir: 'exported' } })
+  expect(remote.execCalls.find(command => command.includes('validate_submission.py'))).toContain("--device-id '3'")
 })
 
 test('a verified runner result clears transportStreak and invalid_input keeps it', async () => {
