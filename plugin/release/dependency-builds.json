@@ -1,0 +1,20 @@
+{
+  "policy": "The published plugin vendors ssh2 1.17.0 as pure JavaScript. Its install script and optional native packages (cpu-features, nan) are omitted. asn1 0.2.6 and bcrypt-pbkdf 1.0.2 stay as registry dependencies because the vendored client requires them and neither package has an install script. A fresh DSH profile can pnpm-add the tarball without allowBuilds entries for ssh2 or cpu-features. esbuild remains a dev-only build of this repository.",
+  "consumerAllowBuildsRequired": [],
+  "sourceAllowBuilds": ["esbuild"],
+  "runtimeDependenciesWithoutInstallScripts": ["asn1@0.2.6", "bcrypt-pbkdf@1.0.2"],
+  "vendored": {
+    "ssh2": {
+      "version": "1.17.0",
+      "license": "MIT",
+      "scripts": false,
+      "optionalDependencies": false
+    }
+  },
+  "peers": {
+    "@deepseek-ai/dsh-agent": ">=0.2.1-rc.3 <0.3.0",
+    "@deepseek-ai/dsh-credentials": ">=0.2.1-rc.3 <0.3.0",
+    "@deepseek-ai/dsh-llm": ">=0.2.1-rc.3 <0.3.0",
+    "@deepseek-ai/dsh-tools": ">=0.2.1-rc.3 <0.3.0"
+  }
+}

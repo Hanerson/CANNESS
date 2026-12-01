@@ -6,7 +6,7 @@ node_modules/
 ref/
 
 # Build output (regenerate with `pnpm build` in plugin/)
-lib/
+plugin/lib/
 *.tsbuildinfo
 *.log
 
