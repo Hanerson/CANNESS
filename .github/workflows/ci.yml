@@ -67,7 +67,7 @@ jobs:
       - name: Startup health
         run: node lib/health.js
 
-      - name: Fresh profile install
+      - name: Fresh tarball install and startup ABI
         shell: bash
         run: |
           set -euo pipefail
@@ -82,6 +82,7 @@ jobs:
           pnpm add "$tarball"
           node --input-type=module -e '
             import { createRequire } from "node:module";
+            import { execFileSync } from "node:child_process";
             import { readFileSync } from "node:fs";
             import { dirname, join } from "node:path";
             const rootRequire = createRequire(process.cwd() + "/package.json");
@@ -104,6 +105,7 @@ jobs:
             }
             try { pluginRequire.resolve("cpu-features/package.json"); console.error("cpu-features resolved"); process.exit(1); } catch {}
             console.log("installed ssh2", ssh.version);
+            execFileSync(process.execPath, [join(pluginRoot, "lib", "health.js")], { stdio: "inherit" });
           '
 
       - name: Built lib matches sources

@@ -80,12 +80,12 @@
     "ssh2": "file:vendor/ssh2"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "4.0.5",
+    "@deepseek-ai/cordis": "4.0.5 || 4.1.0",
     "@deepseek-ai/dsh-agent": ">=0.2.1-rc.3 <0.3.0",
     "@deepseek-ai/dsh-credentials": ">=0.2.1-rc.3 <0.3.0",
     "@deepseek-ai/dsh-llm": ">=0.2.1-rc.3 <0.3.0",
     "@deepseek-ai/dsh-tools": ">=0.2.1-rc.3 <0.3.0",
-    "@deepseek-ai/schemastery": "3.18.5"
+    "@deepseek-ai/schemastery": "3.18.5 || 3.19.0"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "4.0.5",

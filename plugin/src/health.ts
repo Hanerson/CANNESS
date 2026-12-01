@@ -68,8 +68,12 @@ function compareVersions(left: Version, right: Version): number {
   return comparePre(left.pre, right.pre)
 }
 
-/** True when `version` satisfies an exact version or a chain of >=, >, <=, < comparators. */
+/** True when `version` satisfies an exact version, a comparator chain, or one of their alternatives. */
 export function peerSatisfies(version: string, range: string): boolean {
+  if (range.includes('||')) {
+    const alternatives = range.split('||')
+    return alternatives.every(item => item.trim() !== '') && alternatives.some(item => peerSatisfies(version, item))
+  }
   const parsed = parseVersion(version)
   if (parsed === null) return false
   const parts = range.trim().split(/\s+/u)
