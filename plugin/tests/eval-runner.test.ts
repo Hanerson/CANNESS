@@ -85,9 +85,9 @@ function packageAt(options: { build?: boolean, runOnce?: boolean } = {}): { root
   return { root, inbox, outbox: join(root, 'outbox') }
 }
 
-function runRunner(root: string, inbox: string, outbox: string, msprof: string, runs = 3) {
+function runRunner(root: string, inbox: string, outbox: string, msprof: string, runs = 3, extraEnv: NodeJS.ProcessEnv = {}) {
   const bash = bashCommand()
-  const env = { ...process.env }
+  const env = { ...process.env, ...extraEnv }
   if (process.platform === 'win32') {
     const bashDir = dirname(bash)
     // Git for Windows also ships a launcher in bin; its Unix tools live in usr/bin.
@@ -128,6 +128,22 @@ test.skipIf(python === null)('preflight sources the selected environment and rep
     ready: true, toolchain: 'CANN 9.0.0', setEnv: choose, compiler: `${bashHome}/bisheng-fixture.sh`, msprof: 'true',
     cannVersion: '9.0.0', toolkitHome: home, compilerVersion: 'BiSheng fixture 9.0.0', socVersionEnv: 'ascend910b1',
   })
+}, 20_000)
+
+test.skipIf(python === null)('build, accuracy and profiling inherit the remote allocation without remapping it', () => {
+  const { root, inbox, outbox } = packageAt()
+  const pkg = join(inbox, 'gen-fixture001')
+  const check = '[ "${ASCEND_VISIBLE_DEVICES-unset}" = "7" ] && [ "${ASCEND_RT_VISIBLE_DEVICES-unset}" = "3" ] && [ "${ASCEND_DEVICE_ID-unset}" = "0" ] || exit 71'
+  for (const file of [join(pkg, 'build.sh'), join(pkg, 'run_once.sh'), fakeMsprof(root, CSV)]) {
+    const original = readFileSync(file, 'utf8')
+    writeFileSync(file, original.replace(/^(#![^\n]*\n)/u, `$1${check}\n`))
+  }
+  const done = runRunner(root, inbox, outbox, join(root, 'msprof'), 3, {
+    ASCEND_VISIBLE_DEVICES: '7', ASCEND_RT_VISIBLE_DEVICES: '3', ASCEND_DEVICE_ID: '0',
+    CANNESS_ASCEND_VISIBLE_DEVICES: '2',
+  })
+  expect(done.status, done.stderr).toBe(0)
+  expect(results(outbox)).toMatchObject({ status: 'pass' })
 }, 20_000)
 
 test.skipIf(python === null)('the report uses the msprof CSV number, not the manifest target', () => {

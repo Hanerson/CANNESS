@@ -13,7 +13,6 @@ import os
 from pathlib import Path
 import re
 import runpy
-import shlex
 import signal
 import subprocess
 import sys
@@ -361,7 +360,7 @@ def validate(root, timeout_sec, set_env=None, test_script=None, *, cases_file=No
         if device is not None and not re.fullmatch(r'[0-9]+', device):
             raise ValueError('device ID must be a nonnegative integer')
         device, lock = resolve_device_settings(device, lock)
-        report['device'] = {'id': device, 'lockPath': lock or None}
+        report['device'] = {'id': device, 'selection': 'remote-environment', 'lockPath': lock or None}
         phase = 'environment'
         explicit_env = set_env or os.environ.get('CANNESS_SET_ENV', '')
         if explicit_env and not Path(explicit_env).expanduser().is_file():
@@ -372,8 +371,7 @@ def validate(root, timeout_sec, set_env=None, test_script=None, *, cases_file=No
             raise ValueError('CANN set_env.sh not found; provide setEnv explicitly')
         report['setEnv'] = configured
         bash = os.environ.get('CANNESS_BASH', 'bash')
-        prefix = 'set -e; ' + shell_env_prefix(configured, device)
-        prefix += f'export ASCEND_RT_VISIBLE_DEVICES={shlex.quote(device)}; '
+        prefix = 'set -e; ' + shell_env_prefix(configured)
         phase = 'build'
         run_required('build', [bash, '-c', prefix + 'exec "$1" build.sh', 'canness-validation', bash], source)
         wheels = list((source / 'dist').glob('*.whl'))

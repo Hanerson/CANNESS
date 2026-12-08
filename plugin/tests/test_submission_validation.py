@@ -109,7 +109,7 @@ class ValidationTests(unittest.TestCase):
                     case_json = (kwargs.get('env') or {}).get('CANNESS_CASE_JSON')
                     if case_json:
                         case = json.loads(case_json)
-                        processes.append((case, kwargs['cwd'], args[2]))
+                        processes.append((case, kwargs['cwd'], args[2], kwargs['env']))
                         kwargs['stdout'].write(b'CANNESS_INSTALLED_PUBLIC\n')
                         if case['id'] == '1':
                             self.returncode = 1
@@ -120,9 +120,11 @@ class ValidationTests(unittest.TestCase):
                 def wait(self, **kwargs):
                     return self.returncode
 
-            with patch.object(module.subprocess, 'Popen', Process):
+            visibility = {'ASCEND_VISIBLE_DEVICES': '7', 'ASCEND_RT_VISIBLE_DEVICES': '3', 'ASCEND_DEVICE_ID': '0'}
+            with patch.object(module.subprocess, 'Popen', Process), patch.dict(module.os.environ, visibility):
                 report = module.validate(root, 30, str(env), 'test.py', cases_file='cases.csv', device='3', lock='')
 
+            self.assertEqual(report['device']['selection'], 'remote-environment')
             self.assertEqual(report['status'], 'blocked')
             self.assertEqual(report['device']['id'], '3')
             self.assertEqual(report['coverage'], '1/4')
@@ -134,7 +136,10 @@ class ValidationTests(unittest.TestCase):
             self.assertEqual([case[0]['note'] for case in processes], ['NaN', 'zeros'])
             self.assertEqual(processes[0][0]['input_shape'], [[2, 4]])
             self.assertNotEqual(processes[0][1], processes[1][1])
-            self.assertIn('ASCEND_VISIBLE_DEVICES=3', processes[1][2])
+            for _, _, prefix, child_env in processes:
+                for name, value in visibility.items():
+                    self.assertNotIn(name, prefix)
+                    self.assertEqual(child_env[name], value)
 
     def test_oversized_validation_output_keeps_device_fault_in_the_bounded_prefix(self):
         for within_limit in (True, False):

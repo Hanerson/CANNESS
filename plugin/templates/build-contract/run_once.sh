@@ -3,8 +3,8 @@
 # CANNESS_RESULT line. The runner parses the last CANNESS_RESULT line.
 #
 # The executable is the one build.sh recorded in .canness-exe (its last stdout
-# line also names it). The runner sources set_env.sh and sets flock and
-# ASCEND_VISIBLE_DEVICES before calling this script.
+# line also names it). The runner sources set_env.sh and uses a shared lock;
+# device visibility is inherited from the remote execution environment.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

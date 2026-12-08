@@ -23,7 +23,7 @@ Hard rules:
     missing CSV is an ``error`` — never a ``pass``.
   * The NPU is shared with other jobs: ``run_once.sh`` and ``msprof`` run under
     ``flock`` on the configured lock file (default ``/tmp/canness/davinci7.lock``)
-    and with ``ASCEND_VISIBLE_DEVICES`` set (default ``7``).
+    while inheriting device visibility from the remote environment.
   * ``set_env.sh`` is sourced, but its library order is left untouched: do not
     prepend CANN's ``lib64`` or ``npu-smi`` breaks with an undefined symbol.
 
@@ -54,6 +54,7 @@ import uuid
 from pathlib import Path
 
 SYSTEM_SET_ENV = '/usr/local/Ascend/ascend-toolkit/set_env.sh'
+# Fixed compatibility lock; the filename does not select a card.
 DEFAULT_LOCK = '/tmp/canness/davinci7.lock'
 DEFAULT_DEVICE = '7'
 DEFAULT_RUNS = 20
@@ -289,21 +290,16 @@ def discover_set_env(explicit: str, home: Path | None = None,
     return None, searched
 
 
-def shell_env_prefix(set_env: str | None, device: str) -> str:
-    prefix = ''
-    if set_env:
-        prefix += f'source {shlex.quote(bash_path(set_env))}; '
-    prefix += f'export ASCEND_VISIBLE_DEVICES={shlex.quote(device)}; '
-    return prefix
+def shell_env_prefix(set_env: str | None) -> str:
+    # Device visibility is supplied by the remote allocation, not CANNESS.
+    return f'source {shlex.quote(bash_path(set_env))}; ' if set_env else ''
 
 
 def resolve_device_settings(device: str | None = None, lock: str | None = None) -> tuple[str, str]:
     if device is None:
         device = os.environ.get('CANNESS_ASCEND_VISIBLE_DEVICES', DEFAULT_DEVICE)
     if lock is None:
-        device_id = (device.lstrip('0') or '0') if re.fullmatch(r'[0-9]+', device) else None
-        default_lock = f'/tmp/canness/davinci{device_id}.lock' if device_id is not None else DEFAULT_LOCK
-        lock = os.environ.get('CANNESS_DAVINCI_LOCK', default_lock)
+        lock = os.environ.get('CANNESS_DAVINCI_LOCK', DEFAULT_LOCK)
     return device, lock
 
 
@@ -345,7 +341,7 @@ def inspect_environment(args: argparse.Namespace, deadline: float | None = None)
     issues = []
     if args.set_env and not Path(args.set_env).expanduser().is_file():
         issues.append(f'configured set_env.sh does not exist: {args.set_env}')
-    prefix = shell_env_prefix(selected, args.device)
+    prefix = shell_env_prefix(selected)
     try:
         command = (prefix + 'printf "%s\\n%s\\n%s\\n%s\\n" '
                    '"${ASCEND_TOOLKIT_HOME:-${ASCEND_HOME_PATH:-}}" '
@@ -407,7 +403,7 @@ def normalized_soc(name: str) -> str:
 def detect_soc(args: argparse.Namespace, set_env: str | None) -> str | None:
     if not re.fullmatch(r'[0-9]+', args.device):
         return None
-    prefix = shell_env_prefix(set_env, args.device)
+    prefix = shell_env_prefix(set_env)
     product = r'(?:Ascend[ \t]*)?(910(?:B[0-9A-Z]*|_[0-9]{4})?|950[0-9A-Z_]*)'
 
     def npu_smi(*options: str) -> str:
@@ -913,7 +909,7 @@ def evaluate(package: Path, generation: str, args: argparse.Namespace) -> dict:
         report['runRecord'] = record(started, params, args)
         return report
 
-    env_prefix = shell_env_prefix(selected_env, args.device)
+    env_prefix = shell_env_prefix(selected_env)
     env_warning = '' if selected_env else (
         'set_env.sh not found; searched: ' + ', '.join(searched_env) + '; PATH may lack bisheng\n'
     )
@@ -1238,8 +1234,8 @@ def main() -> int:
     parser.add_argument('--loop', action='store_true', help='manual batch mode: keep scanning until killed; the plugin uses --once')
     parser.add_argument('--interval', type=int, default=2000, help='loop interval in milliseconds')
     parser.add_argument('--runs', type=int, default=DEFAULT_RUNS, help='msprof application iterations')
-    parser.add_argument('--device', help='ASCEND_VISIBLE_DEVICES (default: environment or 7)')
-    parser.add_argument('--lock', help='shared flock file (default: environment or per-device lock); empty disables locking')
+    parser.add_argument('--device', help='legacy diagnostic label; does not change device visibility')
+    parser.add_argument('--lock', help='shared flock file (default: remote override or fixed compatibility lock); empty disables locking')
     parser.add_argument('--set-env', default=os.environ.get('CANNESS_SET_ENV', ''),
                         help='explicit set_env.sh path (default: auto-detect)')
     parser.add_argument('--msprof', default=os.environ.get('CANNESS_MSPROF', 'msprof'))

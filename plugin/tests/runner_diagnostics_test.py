@@ -70,7 +70,9 @@ class Diagnostics(unittest.TestCase):
     def test_device_and_lock_overrides_preserve_default_and_explicit_empty_lock(self):
         with patch.dict(r.os.environ, {}, clear=True):
             self.assertEqual(r.resolve_device_settings(), ('7', '/tmp/canness/davinci7.lock'))
-            self.assertEqual(r.resolve_device_settings('2'), ('2', '/tmp/canness/davinci2.lock'))
+            self.assertEqual(r.resolve_device_settings('2'), ('2', r.DEFAULT_LOCK))
+            self.assertEqual(r.shell_env_prefix(None), '')
+            self.assertNotIn('VISIBLE_DEVICES', r.shell_env_prefix('set_env.sh'))
             self.assertEqual(r.resolve_device_settings('2', ''), ('2', ''))
             self.assertEqual(r.resolve_device_settings('2,3'), ('2,3', '/tmp/canness/davinci7.lock'))
         with patch.dict(r.os.environ, {'CANNESS_ASCEND_VISIBLE_DEVICES': '3', 'CANNESS_DAVINCI_LOCK': '/tmp/custom.lock'}):

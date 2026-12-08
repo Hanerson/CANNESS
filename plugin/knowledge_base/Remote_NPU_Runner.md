@@ -26,7 +26,8 @@
 ```
 
 - 每次正式评测都有独立的输入和报告目录。用 `run_evaluation` 返回的 `resultsPath` 下载报告。
-- `7` 是 runner 的默认设备编号，实际映射取决于部署。可用 `CANNESS_ASCEND_VISIBLE_DEVICES` 或 `--device` 设置；运行和采样在有 `flock` 时共享配置的锁。
+- 可见设备由远端容器或调度器分配。runner 和提交验证器不设置或清除远端的设备可见性变量；构建契约驱动在分配视图内使用逻辑设备 `0`。
+- 旧的 `CANNESS_ASCEND_VISIBLE_DEVICES` / `--device` 仅作为 SoC 诊断和绑定的兼容编号，不用于执行选卡。共享锁提供互斥，不用于选卡。
 - 登录信息只放在本地配置 / 凭据存储，**不得写入仓库**。
 
 ## 2. 测试包契约（v1）
@@ -127,8 +128,8 @@ timeout --kill-after=10s 1800s "$PY" /tmp/canness-a/runner-<uuid>.py \
 | 参数 | 默认 | 说明 |
 |---|---|---|
 | `--runs` | `20` | 请求的应用迭代次数，慢用例可缩减，实际次数见 `runRecord.params.runs` |
-| `--device` | `CANNESS_ASCEND_VISIBLE_DEVICES` 或 `7` | 导出为 `ASCEND_VISIBLE_DEVICES` |
-| `--lock` | `CANNESS_DAVINCI_LOCK` 或 `/tmp/canness/davinci<device>.lock` | `run_once.sh` 与 `msprof` 的 flock 文件；空字符串关闭；设备列表沿用默认的 `davinci7.lock` |
+| `--device` | `CANNESS_ASCEND_VISIBLE_DEVICES` 或 `7` | 仅用于兼容 SoC 探测的诊断编号；不改设备可见性 |
+| `--lock` | `CANNESS_DAVINCI_LOCK` 或 `/tmp/canness/davinci7.lock` | 运行、采样与提交验证的共享锁；默认路径固定，文件名不代表选卡；空字符串关闭 |
 | `--set-env` | 环境变量或自动探测 | 指定 CANN `set_env.sh`，对应评测插件的 `setEnv` |
 | `--msprof` | `msprof` | 可换成绝对路径 |
 | `--bash` | `bash` | 跑包内脚本的 shell（Windows 本地做 fixture 测试时用绝对路径指向 Git Bash） |
