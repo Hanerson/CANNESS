@@ -73,6 +73,13 @@ export function recordValidation(workspace: string, state: TaskState, sourceDir:
   record(workspace, state, flow, 'validate', status)
 }
 
+export function savePlan(workspace: string, state: TaskState, design: string, blackbox: string) {
+  const flow = loadWorkflow(workspace, state)
+  if (!flow?.enabled || flow.design || flow.blackbox || flow.frozen) throw new Error('Plan changed during dispatch')
+  record(workspace, state, { ...flow, design, blackbox }, 'plan_parallel')
+  return workflow(workspace, state, 'status')
+}
+
 export function workflow(workspace: string, state: TaskState, action: string, note = '', candidateId?: string) {
   const existing = loadWorkflow(workspace, state)
   if (!existing && action === 'status') return { enabled: false }
