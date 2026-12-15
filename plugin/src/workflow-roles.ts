@@ -73,5 +73,5 @@ export async function dispatch(llm: Runtime, route: Route, workspace: string, st
   }, signal)
   signal.throwIfAborted()
   const pass = /^PASS\r?\n\s*\S/u.test(reply)
-  return workflow(workspace, state, pass ? 'review' : 'reject', reply)
+  return workflow(workspace, state, pass ? 'review' : 'reject', reply, undefined, !!route.verifierModel)
 }

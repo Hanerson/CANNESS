@@ -43,9 +43,18 @@ export function checkWorkflow(workspace: string, state: TaskState, stage: 'evalu
   if (!flow?.enabled) return
   if (!flow.frozen || !flow.whitebox) throw new Error('operator_workflow: complete freeze and whitebox first')
   if (digest(baseline(workspace, state)) !== flow.frozen) throw new Error('Test baseline changed; review and explicitly rebaseline')
-  if (stage !== 'evaluate' && (!state.packageHash || flow.reviewed !== state.packageHash)) throw new Error('Review current package before export')
+  if (stage !== 'evaluate' && (!passing(flow, state) || flow.reviewed !== state.packageHash)) throw new Error('Review current package before export')
   if (stage === 'validate' && flow.exported !== state.packageHash) throw new Error('Export reviewed package before validation')
   return flow
+}
+
+function passing(flow: Flow, state: TaskState) {
+  const c = flow.candidates.at(-1)
+  const report = state.lastReport
+  return !!c && !!state.spec && c.hash === state.packageHash && c.baseline === flow.frozen && c.status === 'pass'
+    && state.lastEvaluatedHash === c.hash && report?.status === 'pass' && report.correctness.ok && report.compile.ok
+    && report.generationId === state.generationId && c.us != null && c.us <= state.spec.performance_target.target_us
+    && report.performance.kernelTimeUs === c.us && state.targetRelaxedUs == null
 }
 
 export function recordResult(workspace: string, state: TaskState) {
@@ -94,7 +103,10 @@ export function workflow(workspace: string, state: TaskState, action: string, no
     }
     switch (action) {
       case 'start': flow.enabled = true; break
-      case 'disable': flow.enabled = false; break
+      case 'disable':
+        flow.enabled = false
+        flow.reviewed = flow.exported = flow.validated = undefined
+        break
       case 'design':
       case 'blackbox':
         if (flow.frozen) throw new Error('Plan already frozen')
@@ -122,15 +134,10 @@ export function workflow(workspace: string, state: TaskState, action: string, no
         break
       case 'review': {
         checkWorkflow(workspace, state, 'evaluate')
-        const c = flow.candidates.at(-1)
-        const report = state.lastReport
-        if (!c || c.hash !== state.packageHash || c.baseline !== flow.frozen || c.status !== 'pass'
-          || state.lastEvaluatedHash !== c.hash || report?.status !== 'pass' || !report.correctness.ok
-          || !report.compile.ok || c.us == null || c.us > state.spec.performance_target.target_us
-          || report.performance.kernelTimeUs !== c.us || state.targetRelaxedUs != null) {
+        if (!passing(flow, state)) {
           throw new Error('Review requires current passing build, accuracy and original performance target')
         }
-        flow.reviewed = c.hash
+        flow.reviewed = state.packageHash!
         break
       }
       case 'recover': {
@@ -145,7 +152,7 @@ export function workflow(workspace: string, state: TaskState, action: string, no
     if (action !== 'freeze' && action !== 'rebaseline') record(workspace, state, flow, action, evidence)
   }
   const hash = state.packageHash
-  const measured = flow.candidates.at(-1)
+  const accepted = passing(flow, state)
   let current = false
   if (flow.frozen && hash) {
     try { current = flow.frozen === digest(baseline(workspace, state)) } catch { current = false }
@@ -155,11 +162,11 @@ export function workflow(workspace: string, state: TaskState, action: string, no
   if (source && flow.exported === hash) {
     try { unchanged = submissionSourceHash(source) === flow.sourceHash } catch { unchanged = false }
   }
-  const done = flow.enabled && unchanged && !!hash && current && flow.validated === hash && flow.exported === hash && flow.reviewed === hash
+  const done = flow.enabled && accepted && unchanged && !!hash && current && flow.validated === hash && flow.exported === hash && flow.reviewed === hash
   const nodes = graph({
     design: !!flow.design, blackbox: !!flow.blackbox, build_test_package: !!hash,
     freeze: current, whitebox: !!flow.whitebox,
-    run_evaluation: !!measured && measured.hash === hash && measured.baseline === flow.frozen && measured.status === 'pass',
+    run_evaluation: accepted,
     review: !!hash && flow.reviewed === hash, export_submission: unchanged, validate_submission: done,
   }, flow.enabled, verify)
   const next = nodes.filter(n => n.status === 'ready').map(n =>
