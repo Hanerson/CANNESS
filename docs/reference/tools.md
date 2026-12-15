@@ -2,6 +2,20 @@
 
 工具由 dsh 会话调用。下面列出当前接口，详细返回字段以[生成工具](../../plugin/src/generator.ts)、[评测工具](../../plugin/src/eval.ts)和[知识检索工具](../../plugin/src/knowledge.ts)的 schema 为准。
 
+## 评测诊断与续轮
+
+`run_evaluation` 根据报告按需返回 `diagnosis`。其中 `category` 表示问题类别，`skill` 是内置专项指引名称，`steps` 是本次建议。无需安装外部插件或额外调用工具。正常通过时省略诊断。原始评测报告和预算不因生成诊断而改变。
+
+| category | skill | 根据本次证据选择的排查方向 |
+|---|---|---|
+| compile | ascendc-compile-debug | 首条有效错误、入口链接、单独试编译 |
+| accuracy | ascendc-precision-debug | Golden 缺失或形状错误、非有限值、全部元素不匹配、误差定位 |
+| runtime | ascendc-crash-debug | 运行超时、采样超时、结果协议异常或阶段不明的错误 |
+| performance | ascendc-perf-optimize | 采样证据、目标差距、单变量对照 |
+| submission | submission-debug | 内核通过后的导出、安装与公开接口验收 |
+
+连接、基础设施、无效输入、预检、会话归属和策略阻塞返回对应类别及建议，`skill` 为 `null`。阻塞时先看 `blockedBy`、`stopReason` 和预算。诊断不授予重试权限。自动续轮仍受原会话归属、暂停与停止规则限制。仅当任务要求提交验收时，提交问题才会触发内核通过后的续轮。
+
 ## 知识检索
 
 `kb_search` 至少接收 `operator_name` 或 `query`，可加 `hardware`、`dtype`、`layout`、`cann_version`、`kind` 和 `limit`。只传算子名返回兼容文本，其他合法调用返回含来源与证据的结构化命中。完整 [kb_search 契约](../design/06-knowledge-base.md)。

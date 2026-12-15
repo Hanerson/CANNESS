@@ -11,7 +11,9 @@ import { buildTestPackage, checkKernelEntry, contractFingerprint, KERNEL_ENTRY, 
 import { parseProvenance, verifyOrigin } from './provenance.js'
 import { emptyState, stopReason } from './policy.js'
 import { compareTargetPlatform, parseSpec } from './spec.js'
-import { saveState, writeStateJson } from './state-file.js'
+import { loadState, saveState, writeStateJson } from './state-file.js'
+import { workflow, checkWorkflow, recordExport } from './workflow.js'
+import { dispatch, type Route } from './workflow-roles.js'
 import { assertTaskOwnership, claimTaskOwnership, taskSessionId } from './task-ownership.js'
 import { clearPendingTargetReview, setPendingTargetReview } from './target-review.js'
 import { automaticExportCompatibility, exportSubmission } from './submission.js'
@@ -22,10 +24,13 @@ import { acquireWorkspace } from './workspace-lock.js'
 export const name = 'canness-generator'
 export const inject = ['tools']
 
-export interface Config { workspace?: string }
+export interface Config extends Route { workspace?: string }
 
 export const Config: z<Config> = z.object({
   workspace: z.string().default(''),
+  roleProvider: z.string().default(''),
+  roleModel: z.string().default(''),
+  verifierModel: z.string().default(''),
 })
 
 function render(value: unknown): [{ type: 'text'; text: string }] {
@@ -333,9 +338,12 @@ export function apply(ctx: Context, config: Config): void {
       const workspace = resolveWorkspace(config.workspace, exec)
       const state = claimTaskOwnership(statePath(workspace), 'export_submission', exec)
       if (state.generationId == null || state.spec == null) throw new Error('submit_spec first')
-      return exportSubmission(workspace, state.generationId, state.spec, args.callable, {
+      checkWorkflow(workspace, state, 'export')
+      const result = exportSubmission(workspace, state.generationId, state.spec, args.callable, {
         wrapper: args.wrapper, signature: args.signature, buildScript: args.build_script, targetSoc: args.target_soc,
       })
+      recordExport(workspace, state, result.sourceDir)
+      return result
     },
   }))
   ctx.tools.register(defineTool({
@@ -440,6 +448,34 @@ export function apply(ctx: Context, config: Config): void {
         return { ...result, note: 'Changed the evaluation build script. Use export_submission with build_script to override the CANNBench export build.' }
       }
       return result
+    },
+  }))
+  ctx.tools.register(defineTool({
+    name: 'operator_workflow',
+    description: 'After submit_spec use start for reviewed delivery. Follow status.next. Record design and blackbox, build_test_package, freeze, whitebox, evaluate, review or reject, export_submission, validate_submission. Recover a snapshot separately. Rebaseline and disable need explicit reasons.',
+    parameters: {
+      action: { type: 'string', required: true, enum: ['status', 'dashboard', 'start', 'design', 'blackbox', 'plan_parallel', 'freeze', 'rebaseline', 'whitebox', 'review', 'verify', 'reject', 'recover', 'disable'],
+        description: 'With configured models, plan_parallel runs independent design and blackbox requests. verify sends spec, kernel, Golden, test driver and evidence to the configured verifier.' },
+      note: { type: 'string', description: 'Evidence, coverage, or authorized change reason. No credentials.' },
+      candidate_id: { type: 'string' },
+    },
+    output: { schema: { type: 'json' }, render: (_args, value) => render(value) },
+    async execute(args, exec) {
+      const workspace = resolveWorkspace(config.workspace, exec)
+      const path = statePath(workspace)
+      if (args.action === 'status') return JSON.parse(JSON.stringify(workflow(workspace, loadState(path), args.action, undefined, undefined, !!config.verifierModel)))
+      const release = acquireWorkspace(workspace)
+      try {
+        const state = claimTaskOwnership(path, 'operator_workflow', exec)
+        if (args.action === 'plan_parallel' || args.action === 'verify') {
+          const llm = ctx.get('llm')
+          if (!llm) throw new Error('dsh LLM service unavailable')
+          const result = await dispatch(llm, config, workspace, state, args.action, exec?.signal)
+          return JSON.parse(JSON.stringify(result))
+        }
+        if (config.verifierModel && args.action === 'review') throw new Error('Use verify with the configured verifier')
+        return JSON.parse(JSON.stringify(workflow(workspace, state, args.action, args.note, args.candidate_id, !!config.verifierModel)))
+      } finally { release() }
     },
   }))
 }

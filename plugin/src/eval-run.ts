@@ -13,6 +13,7 @@ const RUNNER_FROM_LIB = '../../remote/runner.py'
 const RUNNER_FROM_SRC = '../remote/runner.py'
 
 export interface RunInput {
+  baselineHash?: string
   files: RemoteHost
   localPackageDir: string
   generationId: string
@@ -162,7 +163,7 @@ export async function runEvaluation(input: RunInput): Promise<{
     return { report: stoppedReport(input.generationId, reason), state: input.state, resultWritten: false }
   }
   const fold = (report: EvalReport): TaskState => diagnostic ? input.state
-    : { ...applyReport({ ...input.state, packageHash: input.state.packageHash ?? packageHash(input.localPackageDir) }, report),
+    : { ...applyReport({ ...input.state, packageHash: input.state.packageHash ?? packageHash(input.localPackageDir) }, report, input.baselineHash),
         forcedRunsAfterStop: (input.state.forcedRunsAfterStop ?? 0) + (reason && input.force ? 1 : 0) }
   const manifestPath = join(input.localPackageDir, 'manifest.json')
   const generation = input.compileOnly ? `${input.generationId}-compile-${randomUUID().slice(0, 8)}` : input.generationId

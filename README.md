@@ -60,6 +60,8 @@ dsh --profile canness-web
 
 ## 工作流
 
+需要测试基线、候选恢复和独立验收时，在 `submit_spec` 后调用 `operator_workflow` 的 `start`。详见[算子开发工作流](docs/guides/operator-workflow.md)，其中包含并行规划、模型配置和本地报告的使用方法。
+
 1. **声明规格。** `submit_spec` 定义输入输出张量、属性、精度容差、性能目标与目标硬件。目标硬件写 `arch_family`，或用 910B / A3 / 950 的短名与部件名；其余型号需显式声明可移植模式。
 2. **写 kernel 并打包。** 用 `write_operator` 写入 kernel（可附 host、API、plugin 源码作为记录），用 `write_package_file` 提供精度参考 `golden.h`，再执行 `build_test_package`。需要表达能力边界时用 `spec.support` 声明 dtype × 属性矩阵与对齐要求。
 3. **本地预检。** `preflight_evaluation` 检查包与 golden；需要核对目标机时传入 `remote: true`，查看端点、运行时环境、CANN 版本与工具链路径。
