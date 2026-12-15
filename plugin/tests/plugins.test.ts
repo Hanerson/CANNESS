@@ -241,6 +241,54 @@ function trackedRemote(events: string[], upload?: () => Promise<void>): { files:
   return { files, remote }
 }
 
+test('reviewed delivery survives reloading, guards export, and checks the exact submitted source', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'canness-workflow-'))
+  const remote = new MemoryRemote()
+  const ctx = fakeCtx()
+  generator.apply(ctx as never, { workspace })
+  evalPlugin.apply(ctx as never, evalConfig(workspace, { privateKeyPath: vol(keyFile(workspace)) }), async () => remote)
+  const call = (name: string, args = {}) => ctx.toolsRegistered.find(t => t.name === name)!.execute(args)
+  const step = (action: string, note?: string) => call('operator_workflow', note ? { action, note } : { action })
+  expect(await step('status')).toEqual({ enabled: false })
+  const spec = {
+    operator_name: 'Copy', operator_type: 'elementwise',
+    input_specs: [{ name: 'x', shape: ['16'], dtype: 'float16' }],
+    output_specs: [{ name: 'y', shape: ['16'], dtype: 'float16' }],
+    target_platform: { chip: 'Ascend910B2' }, performance_target: { metric: 'kernel_time', target_us: 50 },
+  }
+  const { generationId } = await call('submit_spec', { spec }) as { generationId: string }
+  expect(await step('start')).toMatchObject({ next: ['design', 'blackbox'] })
+  await step('blackbox', 'identity with zeros and negative values')
+  await step('design', 'copy one block')
+  writeOperator(workspace, generationId, {
+    kernel: 'extern "C" __global__ __aicore__ void canness_kernel(GM_ADDR x, GM_ADDR y, GM_ADDR tiling) { GET_TILING_DATA(t, tiling); }',
+    host: '', api: '', plugin: '',
+  })
+  writeFileSync(join(workspace, 'operators', generationId, 'golden.h'), '// mock reference')
+  await call('build_test_package')
+  await step('freeze')
+  await expect(call('run_evaluation')).rejects.toThrow(/whitebox/)
+  await step('whitebox', 'one tile')
+  await expect(call('export_submission')).rejects.toThrow(/Review/)
+  remote.appearOnRead(evaluationResultPath(generationId), Buffer.from(JSON.stringify({
+    ...failReport('pass'), generationId, compile: { ok: true, log: '' },
+    correctness: { ok: true, maxRelativeError: 0 }, performance: { kernelTimeUs: 1, targetUs: 50 },
+  })), 1)
+  expect(await call('run_evaluation')).toMatchObject({ status: 'pass' })
+  await step('review', 'checked all evidence')
+  const { sourceDir } = await call('export_submission', { callable: 'copy_op' }) as { sourceDir: string }
+  expect(await step('status')).toMatchObject({ done: false, next: ['validate_submission'] })
+  await expect(call('validate_submission', { source_dir: sourceDir })).rejects.toThrow(/test_script/)
+  remote.execHandler = () => ({ code: 0, stderr: '', stdout: 'CANNESS_SUBMISSION_REPORT {"status":"validated"}\n' })
+  writeFileSync(join(workspace, 'test.py'), '# mock comparator')
+  await call('validate_submission', { source_dir: sourceDir, test_script: 'print("independent comparator")' })
+  expect(await step('status')).toMatchObject({ done: true, next: [] })
+  writeFileSync(join(sourceDir, 'build.sh'), 'changed')
+  expect(await step('status')).toMatchObject({ done: false, next: ['export_submission'] })
+  await step('disable', 'legacy mode')
+  expect(await step('status')).toMatchObject({ enabled: false })
+})
+
 test('run_evaluation claims the task for the calling session and owes exactly one retry', async () => {
   const ready = readyPackage()
   const remote = trackedRemote([])

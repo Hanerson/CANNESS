@@ -195,7 +195,7 @@ function finiteBudget(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : fallback
 }
 
-export function applyReport(state: TaskState, report: EvalReport): TaskState {
+export function applyReport(state: TaskState, report: EvalReport, baselineHash?: string): TaskState {
   const next: TaskState = {
     ...state,
     validIterations: nonNegative(state.validIterations),
@@ -247,7 +247,7 @@ export function applyReport(state: TaskState, report: EvalReport): TaskState {
   const repeated = state.packageHash != null && state.packageHash === state.lastEvaluatedHash
   const basis = (value: EvalReport | null) => {
     const params = value?.runRecord?.params
-    return JSON.stringify([value?.runRecord?.host, value?.runRecord?.toolchain,
+    return JSON.stringify([...(baselineHash ? [baselineHash] : []), value?.runRecord?.host, value?.runRecord?.toolchain,
       ...['runs', 'requestedRuns', 'samplingBasis', 'metricBasis', 'warmupRuns', 'device'].map(key => params?.[key] ?? null)])
   }
   const previousBasis = state.comparisonBasis ?? (state.lastReport == null ? null : basis(state.lastReport))

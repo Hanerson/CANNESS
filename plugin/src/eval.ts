@@ -1,4 +1,5 @@
 import { diagnose } from './diagnostics.js'
+import { checkWorkflow, loadWorkflow, recordResult, recordValidation } from './workflow.js'
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
@@ -828,6 +829,11 @@ export function apply(
       // result, so a stale hash must not block it (CAN-104). The full gate still
       // applies to evaluations that consume budget.
       const currentHash = compileOnly ? packageHash(localPackageDir) : checkPackageHash(localPackageDir, state)
+      const flow = compileOnly ? undefined : checkWorkflow(workspace, state, 'evaluate')
+      if (flow) {
+        const local = inspectLocalPackage(localPackageDir, state)
+        if (!local.ok) throw new Error(local.issues.join(', '))
+      }
       // Without an explicit request, validate the newest export of this exact
       // package: export-only bugs (launcher, wrapper, build.sh) used to surface
       // only at the official runner, which is the CAN-021 gap.
@@ -939,6 +945,7 @@ export function apply(
           const updated = { ...latest, requireSubmission, lastSubmission, pendingSteer }
           if (requireSubmission) saveGenerationState(stateFile, updated)
           saveState(stateFile, updated)
+          if (flow && flow.candidates.at(-1)?.hash !== currentHash) recordResult(workspace, updated)
         }
         return result
       }
@@ -1017,6 +1024,7 @@ export function apply(
         deviceLock: cfg.deviceLock,
         retainAttempts: cfg.retainAttempts,
         state: { ...state, packageHash: currentHash },
+        baselineHash: flow?.frozen,
         force,
         compileOnly,
         config: policyOf(config),
@@ -1084,7 +1092,9 @@ export function apply(
       }
       const presented = nextStopped == null ? report : { ...report, stopReason: nextStopped, blockedBy: 'policy' as const }
       const result = await attachSubmission(withPaths(observed(presented), workspace, state.generationId, cfg.outbox, pendingStage, resultsPath, cfg.inbox))
-      persist({ ...saved, lastSubmission: submissionState(result) })
+      const finalState = { ...saved, lastSubmission: submissionState(result) }
+      persist(finalState)
+      if (flow) recordResult(workspace, finalState)
       return result
     }),
   }))
@@ -1283,7 +1293,21 @@ export function apply(
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     async execute(args, exec?: ToolAgentContext) {
       const workspace = resolveWorkspace(config.workspace, exec)
-      return validateExportedSubmission(prepareSubmission(workspace, args), snapshot(config))
+      const prepared = prepareSubmission(workspace, args)
+      const path = statePath(workspace)
+      if (!loadWorkflow(workspace, loadState(path))?.enabled) return validateExportedSubmission(prepared, snapshot(config))
+      const release = acquireWorkspace(workspace)
+      try {
+        const state = assertTaskOwnership(path, 'validate_submission', exec)
+        const flow = checkWorkflow(workspace, state, 'validate')
+        if (!prepared.testScript?.trim()) throw new Error('Reviewed delivery requires an independent test_script')
+        if (flow?.events.findLast(e => e.action === 'export')?.detail !== prepared.sourceDir
+          || submissionSourceHash(prepared.sourceDir) !== flow.sourceHash) throw new Error('Validate the exact reviewed export')
+        const result = await validateExportedSubmission(prepared, snapshot(config))
+        const status = result && typeof result === 'object' && !Array.isArray(result) ? result.status : null
+        recordValidation(workspace, state, prepared.sourceDir, typeof status === 'string' ? status : 'failed')
+        return result
+      } finally { release() }
     },
   }))
 }
