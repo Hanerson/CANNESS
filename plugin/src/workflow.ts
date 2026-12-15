@@ -1,3 +1,4 @@
+import { dashboard, graph } from './workflow-report.js'
 import { submissionSourceHash } from './submission-validation.js'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -80,12 +81,12 @@ export function savePlan(workspace: string, state: TaskState, design: string, bl
   return workflow(workspace, state, 'status')
 }
 
-export function workflow(workspace: string, state: TaskState, action: string, note = '', candidateId?: string) {
+export function workflow(workspace: string, state: TaskState, action: string, note = '', candidateId?: string, verify = false) {
   const existing = loadWorkflow(workspace, state)
   if (!existing && action === 'status') return { enabled: false }
   if (!state.spec || !state.generationId) throw new Error('submit_spec first')
   const flow: Flow = existing ?? { generation: state.generationId, enabled: false, events: [], candidates: [] }
-  if (action !== 'status') {
+  if (action !== 'status' && action !== 'dashboard') {
     if (action !== 'start' && action !== 'recover' && !flow.enabled) throw new Error('Start workflow first')
     const evidence = note.trim()
     if (['design', 'blackbox', 'whitebox', 'review', 'reject', 'rebaseline', 'disable'].includes(action) && !evidence) {
@@ -155,12 +156,19 @@ export function workflow(workspace: string, state: TaskState, action: string, no
     try { unchanged = submissionSourceHash(source) === flow.sourceHash } catch { unchanged = false }
   }
   const done = flow.enabled && unchanged && !!hash && current && flow.validated === hash && flow.exported === hash && flow.reviewed === hash
-  const next = !flow.enabled ? [] : !flow.design || !flow.blackbox
-    ? [!flow.design && 'design', !flow.blackbox && 'blackbox'].filter(Boolean)
-    : !hash ? ['build_test_package'] : !flow.frozen ? ['freeze'] : !current ? ['check_package_or_rebaseline']
-    : !flow.whitebox ? ['whitebox'] : measured?.hash !== hash || measured.baseline !== flow.frozen || measured.status !== 'pass'
-    ? ['run_evaluation'] : flow.reviewed !== hash ? ['review'] : !unchanged ? ['export_submission']
-    : !done ? ['validate_submission'] : []
-  return { ...flow, current, done, next, ranking: ranked(flow.candidates, flow.frozen ?? '', state.comparisonBasis),
-    evidenceRoot: root(workspace, state) }
+  const nodes = graph({
+    design: !!flow.design, blackbox: !!flow.blackbox, build_test_package: !!hash,
+    freeze: current, whitebox: !!flow.whitebox,
+    run_evaluation: !!measured && measured.hash === hash && measured.baseline === flow.frozen && measured.status === 'pass',
+    review: !!hash && flow.reviewed === hash, export_submission: unchanged, validate_submission: done,
+  }, flow.enabled, verify)
+  const next = nodes.filter(n => n.status === 'ready').map(n =>
+    n.id === 'freeze' && flow.frozen ? 'check_package_or_rebaseline' : n.action)
+  const ranking = ranked(flow.candidates, flow.frozen ?? '', state.comparisonBasis)
+  const evidenceRoot = root(workspace, state)
+  if (action === 'dashboard') {
+    if (!existing) throw new Error('Start workflow first')
+    return { path: dashboard(evidenceRoot, state, nodes, ranking, flow.events, next) }
+  }
+  return { ...flow, current, done, next, nodes, ranking, evidenceRoot }
 }

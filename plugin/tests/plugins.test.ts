@@ -283,6 +283,8 @@ test('reviewed delivery survives reloading, guards export, and checks the exact 
   writeFileSync(join(workspace, 'test.py'), '# mock comparator')
   await call('validate_submission', { source_dir: sourceDir, test_script: 'print("independent comparator")' })
   expect(await step('status')).toMatchObject({ done: true, next: [] })
+  const dashboard = await step('dashboard') as { path: string }
+  expect(readFileSync(dashboard.path, 'utf8')).toContain('checked all evidence')
   writeFileSync(join(sourceDir, 'build.sh'), 'changed')
   expect(await step('status')).toMatchObject({ done: false, next: ['export_submission'] })
   await step('disable', 'legacy mode')

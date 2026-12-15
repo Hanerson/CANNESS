@@ -454,7 +454,7 @@ export function apply(ctx: Context, config: Config): void {
     name: 'operator_workflow',
     description: 'After submit_spec use start for reviewed delivery. Follow status.next. Record design and blackbox, build_test_package, freeze, whitebox, evaluate, review or reject, export_submission, validate_submission. Recover a snapshot separately. Rebaseline and disable need explicit reasons.',
     parameters: {
-      action: { type: 'string', required: true, enum: ['status', 'start', 'design', 'blackbox', 'plan_parallel', 'freeze', 'rebaseline', 'whitebox', 'review', 'verify', 'reject', 'recover', 'disable'],
+      action: { type: 'string', required: true, enum: ['status', 'dashboard', 'start', 'design', 'blackbox', 'plan_parallel', 'freeze', 'rebaseline', 'whitebox', 'review', 'verify', 'reject', 'recover', 'disable'],
         description: 'With configured models, plan_parallel runs independent design and blackbox requests. verify sends spec, kernel, Golden, test driver and evidence to the configured verifier.' },
       note: { type: 'string', description: 'Evidence, coverage, or authorized change reason. No credentials.' },
       candidate_id: { type: 'string' },
@@ -463,7 +463,7 @@ export function apply(ctx: Context, config: Config): void {
     async execute(args, exec) {
       const workspace = resolveWorkspace(config.workspace, exec)
       const path = statePath(workspace)
-      if (args.action === 'status') return JSON.parse(JSON.stringify(workflow(workspace, loadState(path), args.action)))
+      if (args.action === 'status') return JSON.parse(JSON.stringify(workflow(workspace, loadState(path), args.action, undefined, undefined, !!config.verifierModel)))
       const release = acquireWorkspace(workspace)
       try {
         const state = claimTaskOwnership(path, 'operator_workflow', exec)
@@ -474,7 +474,7 @@ export function apply(ctx: Context, config: Config): void {
           return JSON.parse(JSON.stringify(result))
         }
         if (config.verifierModel && args.action === 'review') throw new Error('Use verify with the configured verifier')
-        return JSON.parse(JSON.stringify(workflow(workspace, state, args.action, args.note, args.candidate_id)))
+        return JSON.parse(JSON.stringify(workflow(workspace, state, args.action, args.note, args.candidate_id, !!config.verifierModel)))
       } finally { release() }
     },
   }))
