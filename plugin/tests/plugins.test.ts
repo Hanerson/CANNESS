@@ -261,8 +261,11 @@ test('run_evaluation claims the task for the calling session and owes exactly on
   const before = JSON.parse(readFileSync(statePath, 'utf8')) as Record<string, unknown>
   saveState(statePath, { ...before, ownerSessionId: null, pendingSteer: false } as never)
 
-  await ctx.toolsRegistered[0]!.execute({}, { agent: { session: { id: 'session-a' } } })
+  const result = await ctx.toolsRegistered[0]!.execute({}, { agent: { session: { id: 'session-a' } } })
 
+  expect(result).toMatchObject({ diagnosis: { category: 'compile', skill: 'ascendc-compile-debug' } })
+  expect(enhancementBlock(loadState(statePath), { maxIterations: 10, maxCompileRetries: 3, negativeStreakLimit: 3, convergenceThreshold: 0.05 }))
+    .toContain('ascendc-compile-debug')
   const state = JSON.parse(readFileSync(statePath, 'utf8')) as { ownerSessionId?: string, pendingSteer?: boolean }
   expect(state.ownerSessionId).toBe('session-a')
   expect(state.pendingSteer).toBe(true)
@@ -494,7 +497,7 @@ test('required submission does not stop on a kernel pass until the export is val
   const ctx = fakeCtx()
   evalPlugin.apply(ctx as never, evalConfig(pkg.workspace, { privateKeyPath: vol(keyFile(pkg.workspace)) }), async () => remote)
   const run = ctx.toolsRegistered[0]!
-  expect(await run.execute({ require_submission: true })).toMatchObject({ status: 'pass', submission: { status: 'not_exported' } })
+  expect(await run.execute({ require_submission: true })).toMatchObject({ status: 'pass', submission: { status: 'not_exported' }, diagnosis: { skill: 'submission-debug' } })
   const state = loadState(stateFile)
   const policy = { maxIterations: 10, maxCompileRetries: 3, negativeStreakLimit: 3, convergenceThreshold: 0.05 }
   expect(shouldSteer(state, policy)).toBe(true)

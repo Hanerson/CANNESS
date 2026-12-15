@@ -1,3 +1,4 @@
+import { diagnose } from './diagnostics.js'
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
@@ -449,6 +450,7 @@ type RunEvaluationValue = EvalReport & {
   artifactsPersistent?: boolean
   artifactWarning?: string
   submission?: JsonValue
+  diagnosis?: ReturnType<typeof diagnose>
 }
 
 const submissionParameters = {
@@ -552,6 +554,13 @@ function withPaths(
 
 const pendingEvaluations = new Map<string, Promise<RunEvaluationValue>>()
 
+function withDiagnosis(value: RunEvaluationValue): RunEvaluationValue {
+  const sub = value.submission
+  const status = sub && typeof sub === 'object' && !Array.isArray(sub) ? sub.status : undefined
+  const diagnosis = diagnose(value, typeof status === 'string' ? status : undefined)
+  return diagnosis ? { ...value, diagnosis } : value
+}
+
 function serializeFormalEvaluations(
   configuredWorkspace: string | undefined,
   evaluate: (args: unknown, exec: ToolAgentContext | undefined, workspace: string) => Promise<RunEvaluationValue>,
@@ -559,7 +568,7 @@ function serializeFormalEvaluations(
   return async (args: unknown, exec?: ToolAgentContext): Promise<RunEvaluationValue> => {
     const workspace = resolveWorkspace(configuredWorkspace, exec)
     if ((args as { compile_only?: boolean } | null)?.compile_only === true) {
-      return evaluate(args, exec, workspace)
+      return withDiagnosis(await evaluate(args, exec, workspace))
     }
     // One writer per canonical workspace. A second host is refused before it
     // can read a stale budget and start another formal attempt.
@@ -569,7 +578,7 @@ function serializeFormalEvaluations(
     const result = Promise.resolve(previous).catch(() => undefined).then(() => evaluate(args, exec, workspace))
     pendingEvaluations.set(key, result)
     try {
-      return await result
+      return withDiagnosis(await result)
     } finally {
       if (pendingEvaluations.get(key) === result) pendingEvaluations.delete(key)
       release()
@@ -751,6 +760,7 @@ export function apply(
             },
           },
           summary: { type: 'string', required: true },
+          diagnosis: { type: 'json', description: 'Failure category, selected skill and evidence-based next steps. Does not authorize retries.' },
           duplicate: { type: 'boolean' },
           compileOnly: { type: 'boolean' },
           blockedBy: { type: 'string', enum: ['policy', 'transport', 'ownership', 'validation'] },

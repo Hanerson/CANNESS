@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import { diagnose } from '../src/diagnostics.ts'
 import { malformedReport, parseReport, timeoutReport, type EvalReport } from '../src/report.ts'
 import {
   applyReport, canForceEvaluation, condenseCompileLog, emptyState, enhancementBlock, isStalled, shouldSteer, stopReason,
@@ -27,6 +28,49 @@ function report(over: Partial<EvalReport>): EvalReport {
     ...over,
   }
 }
+
+test.each([
+  [{ nonfiniteMismatches: 2, badCount: 2, total: 2 }, 'NaN'],
+  [{ badCount: 8, total: 8 }, '全部元素'],
+  [{ badCount: -1 }, 'golden.h'],
+  [{}, '首个异常位置'],
+] as const)('precision guidance follows runner evidence %o', (params, expected) => {
+  const lastReport = report({ status: 'accuracy_fail', runRecord: {
+    timestamp: '', host: '', params, durationMs: 1, toolchain: '',
+  } })
+  const block = enhancementBlock({ ...emptyState(), lastReport, requireSubmission: true })
+  expect(block).toContain('ascendc-precision-debug')
+  expect(block).toContain(expected)
+  expect(block).not.toContain('submission-debug')
+})
+
+test.each([
+  ['compile_fail', 'undefined reference to canness_kernel', 'GM_ADDR'],
+  ['accuracy_fail', 'golden validation failed: shape', 'golden.h'],
+  ['timeout', 'msprof timed out after 20s', '采集超时'],
+  ['error', 'run_once.sh did not print a CANNESS_RESULT line', '测试协议'],
+  ['perf_fail', 'slow', '算法或数据切分'],
+] as const)('selects a targeted procedure for %s %s', (status, summary, expected) => {
+  const value = report({ status, summary, compile: { ok: status !== 'compile_fail', log: summary },
+    performance: { kernelTimeUs: 300, targetUs: 150 } })
+  expect(diagnose(value)?.steps).toContain(expected)
+})
+
+test('diagnosis preserves task gates and clean passes', () => {
+  for (const blockedBy of ['transport', 'validation', 'ownership', 'policy'] as const) {
+    expect(diagnose(report({ status: 'error', blockedBy }))).toMatchObject({ category: blockedBy, skill: null })
+  }
+  for (const failureKind of ['infrastructure', 'device_unavailable', 'invalid_input']) {
+    const lastReport = report({ status: 'error', runRecord: {
+      timestamp: '', host: '', params: { failureKind }, durationMs: 1, toolchain: '',
+    } })
+    expect(diagnose(lastReport)?.skill).toBeNull()
+    expect(shouldSteer({ ...emptyState(), lastReport }, config)).toBe(false)
+  }
+  expect(diagnose(report({}), 'validated')).toBeUndefined()
+  expect(diagnose(report({}), 'failed')?.skill).toBe('submission-debug')
+  expect(diagnose(report({ status: 'compile_fail' }))?.steps).not.toContain('GM_ADDR')
+})
 
 test('compile failure does not spend a valid iteration', () => {
   const next = applyReport(emptyState(), report({ status: 'compile_fail', summary: 'cmake' }))

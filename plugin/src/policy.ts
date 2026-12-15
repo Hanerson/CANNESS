@@ -1,3 +1,5 @@
+import { diagnose, infrastructureFailure, invalidInputFailure } from './diagnostics.js'
+export { infrastructureFailure, invalidInputFailure } from './diagnostics.js'
 import type { EvalReport } from './report.js'
 import type { OperatorSpec } from './spec.js'
 
@@ -166,17 +168,6 @@ export function emptyState(): TaskState {
 export function ownsSession(state: TaskState, sessionId: string | undefined): boolean {
   const owner = state.ownerSessionId
   return owner != null && owner.length > 0 && owner === sessionId
-}
-
-export function infrastructureFailure(report: EvalReport | null | undefined): boolean {
-  if (report == null) return false
-  const failureKind = report.runRecord?.params.failureKind
-  return report.status === 'error' && (failureKind === 'device_unavailable' || failureKind === 'infrastructure')
-}
-
-/** A package the runner could not execute because its inputs were already invalid. */
-export function invalidInputFailure(report: EvalReport | null | undefined): boolean {
-  return report?.status === 'error' && report.runRecord?.params.failureKind === 'invalid_input'
 }
 
 /** Automatic optimization stays quiet after the first infrastructure or transport fault. */
@@ -444,7 +435,7 @@ export function enhancementBlock(state: TaskState, config: PolicyConfig = {
   const trend = recent.length >= 2
     ? `最近 ${String(recent.length)} 轮 kernel_time_us：${recent.map(value => value.toFixed(1)).join(' → ')}`
     : null
-  const far = gap !== null && gap >= 2
+  const diagnosis = diagnose(report, state.requireSubmission ? state.lastSubmission?.status ?? 'not_exported' : undefined)
   return [
     `上次评测 ${report.status}（${report.generationId}）。`,
     `摘要：${report.summary}`,
@@ -459,14 +450,7 @@ export function enhancementBlock(state: TaskState, config: PolicyConfig = {
     ...(trend === null ? [] : [trend]),
     ...(state.targetRelaxedUs == null ? [] : [`注意：目标已从 ${String(state.targetRelaxedUs)}us 放宽，放宽后的通过不代表达标。`]),
     `有效迭代 ${String(state.validIterations)}（上限 ${String(config.maxIterations)}），编译重试 ${String(state.compileRetries)}，超时 ${String(state.timeouts)}，变差连续 ${String(state.negativeStreak)}。`,
-    infrastructureFailure(report)
-      ? `远端设备或运行环境暂不可用（连续 ${String(state.infrastructureStreak ?? 0)} 次）。自动续轮已暂停，预算和工件保持不变。环境恢复后对同一个任务调用 run_evaluation；连续达到 2 次后需带 resume:true，不要用 submit_spec reset:true。`
-      : far
-      ? '距离目标超过一倍时，小步调参通常无效：优先考虑换算法或换数据切分；若判断不可达，请停止调参并说明理由（不要通过放宽目标来“通过”）。'
-      : '请修改算子后再次调用 build_test_package 和 run_evaluation。',
-    ...(report.status === 'compile_fail'
-      ? [`编译契约：kernel 入口必须是 extern "C" __global__ __aicore__ void canness_kernel(<输入…>, <输出…>, GM_ADDR tiling)，不要带 workspace 参数；签名不对会链接失败。`]
-      : []),
+    ...(diagnosis ? [`专项指引 [${diagnosis.skill ?? diagnosis.category}] ${diagnosis.steps}`] : []),
     ...((state.steerCount ?? 0) >= (config.maxSteerPerReport ?? 3)
       ? [`本次报告已自动提示 ${String(state.steerCount)} 次，暂停自动续轮。`] : []),
   ].join('\n')
