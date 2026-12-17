@@ -15,10 +15,11 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 // Type-only: the ctx.remote merge and the forwarded-event key face.
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import { EvalCard } from './EvalCard.tsx'
 import { EvalCardController, EVAL_NS } from './eval-card-controller.ts'
+import { ConfigPanel } from './ConfigPanel.tsx'
 import { en, zh, type CannessSettingsLocaleKey } from './locales.ts'
 import { connectCannlab, disconnect, probeViaHost, readStatus, readTargetReview } from './cannlab-client.ts'
+import { setupWorkbench } from './workbench-setup.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
@@ -33,7 +34,7 @@ const NS = 'settings.canness'
 /** Required services (cordis fiber inject). */
 export const inject = ['slots', 'locale', 'remote', 'remote.credentials', 'configForms']
 
-/** Mount the CANNESS settings card while the Host serves the canness-eval namespace. */
+/** Mount the CANNESS server-config panel and the workbench UI. */
 export function apply(ctx: ClientContext): void {
   const t = ctx.locale.bind(NS)
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'canness-client: dictionaries')
@@ -58,12 +59,13 @@ export function apply(ctx: ClientContext): void {
     () => ctx.remote.$on('credentials/reference-updated', (ref: string) => { card.refreshCredential(ref) }),
     'canness-client: credential invalidations',
   )
-  ctx.effect(() => ctx.configForms.whileServed([EVAL_NS], () => ctx.slots.inject('settings.section', () => ctx.slots.register({
-    name: 'settings.section',
-    id: 'canness',
-    order: 50,
-    label: () => t('nav'),
+  // The server/configuration card now lives in the CANNESS workbench sidebar
+  // as a main panel instead of the global Settings page.
+  ctx.slots.inject('main', () => ctx.slots.register({
+    name: 'main',
+    key: 'canness-config',
     locale: NS,
     inject: () => card.inject(),
-  }, EvalCard))), 'canness-client: settings section')
+  }, ConfigPanel))
+  setupWorkbench(ctx)
 }

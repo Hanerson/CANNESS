@@ -36,3 +36,5 @@
         keyDir: ""
         logPath: ""
         instance: ""
+    - id: canness-workbench
+      name: dsh-canness/workbench

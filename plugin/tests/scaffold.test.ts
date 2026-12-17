@@ -14,10 +14,15 @@ test('package declares the dsh bundle and four entries', () => {
   expect(pkg.exports['./eval']).toBe('./lib/eval.js')
   expect(pkg.exports['./loop']).toBe('./lib/loop.js')
   expect(pkg.exports['./client']).toBe('./lib/client.js')
+  expect(pkg.exports['./workbench']).toBe('./lib/workbench.js')
   expect(pkg.dsh.client.platform).toBe('web')
   expect(pkg.dsh.client.inject).toEqual([
     '@deepseek-ai/dsh-client-locale',
     '@deepseek-ai/dsh-client-ui-settings',
+    '@deepseek-ai/dsh-client-ui-layout',
+    '@deepseek-ai/dsh-client-ui-sidebar',
+    '@deepseek-ai/dsh-client-ui-workspace',
+    '@deepseek-ai/dsh-client-ui-conversation',
     '@deepseek-ai/dsh-api-remotes',
   ])
 })

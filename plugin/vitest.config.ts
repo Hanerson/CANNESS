@@ -27,6 +27,7 @@ const HOST_PACKAGE_IDS = [
   'micromark-core-commonmark',
   'micromark-util-character',
   'micromark-util-classify-character',
+  'micromark-util-decode-string',
   'micromark-util-symbol',
   'micromark-util-types',
   'micromark-factory-space',

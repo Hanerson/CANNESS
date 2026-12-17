@@ -23,7 +23,7 @@ CANNESS 是面向昇腾 CANN 算子开发的 [DeepSeek Harness](https://github.c
 | 提交物验收 | `validate_submission` 构建 wheel、在隔离环境安装、调用公开接口，并按 `cases_file` 逐 case 回归，报告收敛为 `validated`/`partial`/`unsupported`/`blocked`/`failed`。 |
 | CANNBench 导出 | `export_submission` 生成 `direct_launch` 源工程、ZIP 与 `provenance.json`；导出前按评分规则自检（host 拷贝预算、拷贝顺序、tiling 生命周期、编码与签名）。 |
 | 知识库 | `kb_search` 按算子、关键词、硬件、dtype、布局检索带适用条件与证据等级的结构化条目；`probe_run` 的实测结论可回写为独立条目。 |
-| 设置与连接 | Web 设置卡统一配置 SSH 或 CANNLab 云端环境、主机密钥指纹、设备与锁、远端目录、超时与预算；密码走 dsh 凭据存储，不写入配置。 |
+| 工作台与连接 | CANNESS 工作台隔离 CANNESS 会话，侧栏提供添加工作目录和服务器配置入口；服务器配置统一管理 SSH 或 CANNLab 云端环境、主机密钥指纹、设备与锁、远端目录、超时与预算；密码走 dsh 凭据存储，不写入配置。工作台绑定内置不可变的基础系统提示词，并支持新增和切换用户行为模板。 |
 
 ## 环境要求
 
@@ -50,7 +50,7 @@ dsh plugin --profile canness-web add "/absolute/path/to/CANNESS/plugin"
 dsh --profile canness-web
 ```
 
-把安装路径换成实际的绝对路径。启动后进入 **设置 → CANNESS**：
+把安装路径换成实际的绝对路径。启动后进入 CANNESS 工作台，在侧栏“服务器”项配置连接：
 
 - **直接 SSH**：填主机、端口、用户名与认证方式，并填写经独立核验的 OpenSSH SHA256 主机密钥指纹（`hostFingerprint`）。直连与手工转发默认必须固定指纹，错钥会拒绝连接并同时显示期望与收到的指纹。
 - **CANNLab**：在连接页完成浏览器授权，选择环境后由插件建立本地转发；主机密钥按托管转发方式处理。
@@ -71,7 +71,7 @@ dsh --profile canness-web
 ## 工作原理
 
 - **dsh** 提供模型调用、会话、工具调度、事件与凭据存储。
-- **CANNESS** 拥有算子契约、工作区布局、打包、评测编排、预算与停止规则，以及 Web 设置卡和 CANNLab 路由。
+- **CANNESS** 拥有算子契约、工作区布局、打包、评测编排、预算与停止规则，以及 CANNESS 工作台、服务器配置和 CANNLab 路由。
 - **远端 runner** 只做一件事：在目标机按契约编译、执行并产生可核对的编译 / 精度 / 性能证据。
 
 工作区就是会话目录：`operators/` 保存各代源码，`packages/` 保存测试包，`submissions/` 保存导出工程，`.canness/` 保存当前状态与按代归档的结果。状态写入是原子的，换代不会覆盖上一代的报告。详见[插件架构](docs/design/05-plugin-architecture.md)。
@@ -79,7 +79,7 @@ dsh --profile canness-web
 ## 仓库结构
 
 ```
-plugin/src            dsh 服务：规格、打包、评测、续轮、CANNLab 路由、设置卡
+plugin/src            dsh 服务：规格、打包、评测、续轮、CANNLab 路由、工作台与提示词策略
 plugin/remote         目标机执行的 runner 与提交验收器
 plugin/templates      构建契约、CANNBench 导出模板、本地校验模板
 plugin/knowledge_base 结构化知识条目与根笔记

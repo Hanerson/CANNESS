@@ -19,6 +19,7 @@ await build({
   format: 'cjs',
   platform: 'browser',
   jsx: 'automatic',
+  loader: { '.png': 'dataurl' },
   outfile: 'lib/client.js',
   sourcemap: true,
   external: PLATFORM_MODULES,

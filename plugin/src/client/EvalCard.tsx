@@ -10,15 +10,14 @@
 
 import { Button, SegmentedControl, SettingsForm, SettingsSecretField, SettingsValueField, StateDot, Tag, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SettingsFieldState } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import { formLabels, type CannessSettingsLocaleKey } from './locales.ts'
 import type { CannlabLine, EvalCardFace } from './eval-card-controller.ts'
 import { probeMessage } from './probe-message.ts'
 
 /** Props the renderer binds for the CANNESS settings section. */
 export type EvalCardProps =
-  PropsRuntime<'settings.section'>
-  & PropsLocale<'settings.canness'>
+  PropsLocale<'settings.canness'>
   & InjectFace<EvalCardFace>
 
 type Translate = (key: CannessSettingsLocaleKey) => string

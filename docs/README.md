@@ -20,6 +20,7 @@
 
 - [插件架构](design/05-plugin-architecture.md)说明 dsh、CANNESS 和远端 runner 的职责，以及状态与产物如何流转。
 - [知识库与 kb_search](design/06-knowledge-base.md)定义条目结构、适用条件、证据与检索契约。
+- [工作台、会话隔离与提示词策略](design/07-workbench.md)说明 CANNESS 工作台、工作目录数据位置、模板策略和基础模板不可变保证。
 
 ## 验收与历史
 

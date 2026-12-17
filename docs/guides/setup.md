@@ -2,7 +2,7 @@
 
 ## 本地环境
 
-项目使用 Node.js ≥ 24.9；CI 使用 Node.js 24 和 pnpm 11。插件清单声明 dsh `>=0.2.0 <0.3.0`，插件依赖对照 `0.2.1-rc.3`，验收记录中也使用过 `0.2.2-rc.2`。具体版本以[包声明](../../plugin/package.json)、[CI](../../.github/workflows/ci.yml)和[验收记录](../../tickets/TODO.md)为准。
+项目使用 Node.js ≥ 24.9；CI 使用 Node.js 24 和 pnpm 11。插件清单声明 dsh `>=0.2.0 <0.3.0`，当前开发依赖对齐 `0.2.2-rc.2`。具体版本以[包声明](../../plugin/package.json)、[CI](../../.github/workflows/ci.yml)和[验收记录](../../tickets/TODO.md)为准。
 
 在仓库根目录安装并构建插件：
 
@@ -24,7 +24,7 @@ dsh --profile canness-web
 
 Windows 路径可写成 `D:/projects/CANNESS/plugin`。使用 dsh 源码时，先构建 dsh，然后在其仓库用 `pnpm dsh` 运行同一组命令。保持 CANNESS 插件路径为绝对路径。
 
-`--dump-config` 用于创建和检查 profile 组合，`plugin add` 将插件链接到该 profile。Web profile 应包含 `@deepseek-ai/dsh-web-app` 与 `dsh-canness`。启动后在 **设置 → CANNESS** 检查连接与目录设置，在会话中通过 `kb_search({ operator_name: "Exp" })` 检查插件和知识库路径。仅启用基础 bundle 的 CLI profile 需要从组合中移除依赖 `webServer` 的 `canness-remote` 行。
+`--dump-config` 用于创建和检查 profile 组合，`plugin add` 将插件链接到该 profile。Web profile 应包含 `@deepseek-ai/dsh-web-app` 与 `dsh-canness`。启动后进入 CANNESS 工作台：侧栏“服务器”项提供连接与目录配置，工作目录区左侧按钮提供添加工作目录流程，“管理模板”入口配置基础提示词之上的行为模板；在会话中通过 `kb_search({ operator_name: "Exp" })` 检查插件和知识库路径。仅启用基础 bundle 的 CLI profile 需要从组合中移除依赖 `webServer` 的 `canness-remote` 与 `canness-workbench` 行。
 
 ## 知识库与工作区路径
 

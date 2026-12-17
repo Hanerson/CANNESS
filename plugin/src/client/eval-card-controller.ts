@@ -10,6 +10,9 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 // Type-only: pulls the ctx.remote merge and the forwarded-event key face.
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
+// Type-only: the generated `credentials` / `settings` Remote namespaces now
+// live with the settings controller rather than the aggregate remotes entry.
+import type {} from '@deepseek-ai/dsh-api-settings-controller/remote'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import {
   SettingsFormModel, settingsNumberField, settingsTextField,

@@ -24,7 +24,7 @@ fingerprint and a remote report instead of logs scattered across one-off scripts
 | Submission validation | `validate_submission` builds the wheel, installs it in an isolated environment, calls the public entry point and replays `cases_file` case by case, reporting `validated`/`partial`/`unsupported`/`blocked`/`failed`. |
 | CANNBench export | `export_submission` produces a `direct_launch` source tree, a ZIP and `provenance.json`, after self-checking the rules that matter for scoring (host copy budget, copy ordering, tiling lifetime, encoding and signature). |
 | Knowledge base | `kb_search` retrieves structured entries by operator, keyword, hardware, dtype and layout, each carrying applicability and an evidence level; conclusions from `probe_run` can be recorded as separate entries. |
-| Settings and connectivity | The Web settings card configures SSH or a CANNLab cloud environment, host key fingerprints, device and lock, remote directories, timeouts and budgets. Passwords live in the dsh credential store and never in the config. |
+| Workbench and connectivity | The CANNESS workbench isolates CANNESS sessions, offers the add-working-directory flow and the server configuration entry in its sidebar, and lets users switch behavior templates over an immutable built-in system prompt. Server configuration manages SSH or a CANNLab cloud environment, host key fingerprints, device and lock, remote directories, timeouts and budgets. Passwords live in the dsh credential store and never in the config. |
 
 ## Requirements
 
@@ -52,7 +52,7 @@ dsh plugin --profile canness-web add "/absolute/path/to/CANNESS/plugin"
 dsh --profile canness-web
 ```
 
-Use your own absolute checkout path. Then open **Settings → CANNESS**:
+Use your own absolute checkout path. Then enter the CANNESS workbench and open **Server** in its sidebar:
 
 - **Direct SSH**: set host, port, username and authentication, and provide an independently verified OpenSSH SHA256 host
   key fingerprint (`hostFingerprint`). Direct and manually forwarded connections require a pin by default; a mismatch is
@@ -86,7 +86,7 @@ The bundled knowledge base is used by default; a custom corpus can be pointed at
 
 - **dsh** provides model calls, sessions, tool dispatch, events and the credential store.
 - **CANNESS** owns the operator contract, workspace layout, packaging, evaluation orchestration, budget and stop rules,
-  the Web settings card, and the CANNLab routes.
+  the CANNESS workbench, server configuration, and the CANNLab routes.
 - **The remote runner** does one job: compile and execute on the target according to the contract, and produce build,
   accuracy and performance evidence that can be checked.
 
