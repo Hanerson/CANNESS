@@ -12,7 +12,7 @@ pnpm --dir plugin build
 node plugin/lib/health.js
 ```
 
-健康检查输出 `CANNESS_HEALTH`。如果检查失败，根据 `messages` 补齐构建产物或调整插件 peer 依赖版本，再启动 dsh。升级步骤见 [1.0.0 升级说明](../contracts/1.0.0-migration.md)。
+健康检查输出 `CANNESS_HEALTH`。如果检查失败，根据 `messages` 补齐构建产物或调整插件 peer 依赖版本，再启动 dsh。升级步骤见 [1.1.0 升级说明](../contracts/1.1.0-migration.md)。
 
 ## dsh Web profile
 
@@ -42,17 +42,17 @@ Windows 路径可写成 `D:/projects/CANNESS/plugin`。使用 dsh 源码时，�
 
 ### 直接 SSH
 
-在设置卡填写 SSH 主机、端口、用户名和认证方式，再配置远端 `inbox` 与 `outbox`。使用对该账号可写的目录。自管目标机需要 Bash、Python、`base64`、`tar` 和包含 `bisheng`、`msprof` 的 CANN 环境。多套 toolkit 并存时可设 `setEnv` 选择其 `set_env.sh`。
+在 CANNESS 工作台侧栏“服务器”面板填写 SSH 主机、端口、用户名和认证方式，再配置远端 `inbox` 与 `outbox`。使用对该账号可写的目录。自管目标机需要 Bash、Python、`base64`、`tar` 和包含 `bisheng`、`msprof` 的 CANN 环境。多套 toolkit 并存时可设 `setEnv` 选择其 `set_env.sh`。
 
-在高级设置填写经独立核验的 SSH 主机密钥指纹。若 CANN 只安装在容器内，可由管理员配置本机 SSH 转发并将插件指向转发后的端口，指纹应对应容器 SSH 服务。预检中的 `remote.endpoint` 是插件实际拨号的地址，`remote.cann.cannVersion`、`compilerVersion` 和 `toolkitHome` 用于核对进入的工具链。
+在同一面板的高级设置填写经独立核验的 SSH 主机密钥指纹。若 CANN 只安装在容器内，可由管理员配置本机 SSH 转发并将插件指向转发后的端口，指纹应对应容器 SSH 服务。预检中的 `remote.endpoint` 是插件实际拨号的地址，`remote.cann.cannVersion`、`compilerVersion` 和 `toolkitHome` 用于核对进入的工具链。
 
-配置了 `privateKeyPath` 时使用私钥。否则通过 dsh 凭据引用 `CANNNESS_SSH_PASSWORD` 解析密码，引用名可经 `passwordEnv` 配置。设置卡保存密码到 dsh 凭据存储，配置中保留引用。设置卡的连接测试用于 TCP 连通检查；有测试包后可以用 `preflight_evaluation({ remote: true })` 核对 SSH 认证和工具链。
+配置了 `privateKeyPath` 时使用私钥。否则通过 dsh 凭据引用 `CANNNESS_SSH_PASSWORD` 解析密码，引用名可经 `passwordEnv` 配置。服务器面板保存密码到 dsh 凭据存储，配置中保留引用。服务器面板的连接测试用于 TCP 连通检查；有测试包后可以用 `preflight_evaluation({ remote: true })` 核对 SSH 认证和工具链。
 
 ### CANNLab
 
-在 **设置 → CANNESS → CANNLab 云端环境** 中连接。插件使用浏览器 GitCode 授权、CANNLab 实例信息和官方 Dev Space 转发 helper 建立本地 SSH 隧道，并将连接参数保存到评测配置。
+在 CANNESS 工作台侧栏“服务器”的 **CANNLab 云端环境** 中连接。插件使用浏览器 GitCode 授权、CANNLab 实例信息和官方 Dev Space 转发 helper 建立本地 SSH 隧道，并将连接参数保存到评测配置。
 
 - 环境名留空时选择唯一运行的环境。有多个环境时填写名称或 ID。连接到明确选择的已停机实例时，插件可尝试启动并等待最多 90 秒。实例状态、额度和停机操作在 CANNLab 控制台查看。
 - 浏览器 OAuth 使用本机回调端口 `3000`。连接尝试默认记录在 `~/.dsh/canness/cannlab/last-connect.log`。
 - GitCode refresh token 保存到凭据引用 `CANNLAB_GITCODE_TOKEN`；access token 用于本次操作。临时私钥默认保存在 `~/.dsh/canness/cannlab/`，helper 默认缓存在 `~/.dsh/canness/devspace-helper/`。
-- 连接丢失后，通过设置卡重连，再在原会话工作区重新调用评测工具。部署路径和恢复步骤见[远端评测指南](remote-evaluation.md)。
+- 连接丢失后，通过 CANNESS 工作台侧栏“服务器”重连，再在原会话工作区重新调用评测工具。部署路径和恢复步骤见[远端评测指南](remote-evaluation.md)。

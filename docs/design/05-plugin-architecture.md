@@ -4,7 +4,8 @@ CANNESS 以 `dsh-canness` bundle 接入 DeepSeek Harness。dsh 提供会话、�
 
 ## 插件入口
 
-- `canness` 挂载 Web 设置卡。
+- `canness` 挂载 Web 工作台与服务器配置面板。
+- `canness-workbench` 保存工作区/会话归属与用户行为模板，并为已登记的 CANNESS 会话注入系统提示词。设计见[工作台、会话隔离与系统提示词策略](07-workbench.md)。
 - `canness-knowledge` 根据任务条件检索知识库。条目携带适用范围与证据引用，详见[知识库设计](06-knowledge-base.md)。
 - `canness-generator` 负责规格、kernel 与可选的 host、API、plugin 源码、构建契约和 CANNBench 出包。
 - `canness-eval` 负责本地包检查、远端工具链检查、SSH 评测和诊断文件下载。

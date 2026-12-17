@@ -1,9 +1,9 @@
 # CANNESS
 
-[English](README.en.md) · [文档索引](docs/README.md) · [下载 v1.0.0](https://github.com/Hanerson/CANNESS/releases/tag/v1.0.0) · [更新日志](CHANGELOG.md) · [1.0.0 升级说明](docs/contracts/1.0.0-migration.md)
+[English](README.en.md) · [文档索引](docs/README.md) · [下载 v1.1.0](https://github.com/Hanerson/CANNESS/releases/tag/v1.1.0) · [更新日志](CHANGELOG.md) · [1.1.0 升级说明](docs/contracts/1.1.0-migration.md)
 
 ![CI](https://github.com/Hanerson/CANNESS/actions/workflows/ci.yml/badge.svg)
-![version](https://img.shields.io/badge/version-1.0.0-blue)
+![version](https://img.shields.io/badge/version-1.1.0-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 ![node](https://img.shields.io/badge/node-%E2%89%A524.9-brightgreen)
 
@@ -37,10 +37,10 @@ CANNESS 是面向昇腾 CANN 算子开发的 [DeepSeek Harness](https://github.c
 
 ## 安装
 
-[GitHub Release](https://github.com/Hanerson/CANNESS/releases/tag/v1.0.0) 提供预构建插件包 `dsh-canness-1.0.0.tgz` 和 SHA-256 校验文件。下面的命令从同一版本的源码构建并加载插件。
+[GitHub Release](https://github.com/Hanerson/CANNESS/releases/tag/v1.1.0) 提供预构建插件包 `dsh-canness-1.1.0.tgz` 和 SHA-256 校验文件。下面的命令从同一版本的源码构建并加载插件。
 
 ```bash
-git clone --branch v1.0.0 https://github.com/Hanerson/CANNESS.git
+git clone --branch v1.1.0 https://github.com/Hanerson/CANNESS.git
 cd CANNESS
 pnpm --dir plugin install --frozen-lockfile
 pnpm --dir plugin build
@@ -54,9 +54,9 @@ dsh --profile canness-web
 
 - **直接 SSH**：填主机、端口、用户名与认证方式，并填写经独立核验的 OpenSSH SHA256 主机密钥指纹（`hostFingerprint`）。直连与手工转发默认必须固定指纹，错钥会拒绝连接并同时显示期望与收到的指纹。
 - **CANNLab**：在连接页完成浏览器授权，选择环境后由插件建立本地转发；主机密钥按托管转发方式处理。
-- **远端目录与设备**：设置 `inbox`、`outbox`、`device` 与 `deviceLock`。临时目录会收到持久性提示，跨环境重启需改用持久路径。
+- **远端目录与设备**：设置 `inbox`、`outbox`、`device` 与 `deviceLock`。可见设备由远端容器或调度器分配，`device` 仅作兼容诊断编号，`deviceLock` 配置共享锁。临时目录会收到持久性提示，跨环境重启需改用持久路径。
 
-默认使用插件包内的知识库，自定义语料可在 profile 指定绝对路径。完整步骤见[安装与配置](docs/guides/setup.md)，从旧版本升级见[1.0.0 升级说明](docs/contracts/1.0.0-migration.md)。
+默认使用插件包内的知识库，自定义语料可在 profile 指定绝对路径。完整步骤见[安装与配置](docs/guides/setup.md)，从旧版本升级见[1.1.0 升级说明](docs/contracts/1.1.0-migration.md)。
 
 ## 工作流
 
@@ -126,6 +126,7 @@ pnpm kb:validate  # 知识库条目校验
 - [配置参考](docs/reference/configuration.md)
 - [知识库设计](docs/design/06-knowledge-base.md)与[条目编写](docs/guides/knowledge-base-authoring.md)
 - [插件架构](docs/design/05-plugin-architecture.md)
+- [CANNESS 工作台、会话隔离与系统提示词策略](docs/design/07-workbench.md)
 - [文档索引](docs/README.md)、[历史归档](docs/archive/README.md)、[验收记录](tickets/TODO.md)
 
 ## 贡献与安全

@@ -10,7 +10,7 @@
 
 上传经 SSH exec 传递 base64 编码的 tar。runner 按次启动。它先运行构建契约的最小编译自检，再用包内 `build.sh` 编译并获取可执行文件路径，调用 `run_once.sh` 解析 `CANNESS_RESULT`。精度通过后用真实 `msprof` 采样。
 
-runner 根据 `setEnv` 或探测结果加载 CANN。设备选择和锁可按[runner 参数](../../plugin/remote/runner.py)与主机配置调整。bundle 远端目录默认位于 `/tmp/canness-a/`，若需跨 CANNLab 重启保留文件，使用控制台确认可持久化的可写路径。
+runner 根据 `setEnv` 或探测结果加载 CANN。可见设备由远端容器或调度器分配，`device` 与 `--device` 仅用于 SoC 探测与绑定的兼容诊断，`deviceLock` 与 `--lock` 配置共享锁；参数见 [runner](../../plugin/remote/runner.py)。bundle 远端目录默认位于 `/tmp/canness-a/`，若需跨 CANNLab 重启保留文件，使用控制台确认可持久化的可写路径。
 
 ## 阅读结果
 
@@ -29,6 +29,6 @@ runner 根据 `setEnv` 或探测结果加载 CANN。设备选择和锁可按[run
 - SSH 或远端运行环境故障会暂停自动续轮。连续两次同类故障进入 `transport` 或 `infrastructure` 停机后，修复环境，再用 `run_evaluation({ resume: true })` 重试同一任务并保留预算。
 - 如果提示目标绑定变化，先通过远端预检核对端点、设备和 SoC，再用 `submit_spec` 重新确认目标并打包。
 - 如果得到 `duplicate: true`，插件返回同一包的已有结果。确认需要新样本后再用 `run_evaluation({ force: true })`。停机仍由[预算策略](../reference/configuration.md#迭代预算与停机)决定。
-- 如果 CANNLab 连接失败，从设置卡重连并检查 `last-connect.log`。若选中的环境已停机，连接流程可尝试启动。配额和实例状态以控制台为准。
+- 如果 CANNLab 连接失败，从 CANNESS 工作台侧栏“服务器”重连并检查 `last-connect.log`。若选中的环境已停机，连接流程可尝试启动。配额和实例状态以控制台为准。
 - 如果 `remote.ssh` 已连接但 CANN 检查失败，查看探测到的环境脚本和工具路径。多套 toolkit 并存时设置 `setEnv`，再执行预检。
 - 如果旧工作区的评测没有触发续轮，在目标会话对该任务运行评测以登记归属。用独立工作区隔离并行任务。

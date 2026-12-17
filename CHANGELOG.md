@@ -4,6 +4,34 @@
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-17
+
+升级步骤见 [1.1.0 升级说明](docs/contracts/1.1.0-migration.md)。CANNESS 工作台的设计文档见[工作台、会话隔离与系统提示词策略](docs/design/07-workbench.md)。
+
+### 新增
+
+- **CANNESS 工作台**：新增 `canness-workbench` 宿主入口与 `/canness/workbench`、`/canness/prompts` 路由，工作区/会话归属与用户行为模板保存在 `$DSH_HOME/canness/`。客户端提供 `canness` / `native` 两种模式；CANNESS 模式使用插件侧栏（总览、工作台、模板库、服务器、历史记录）并隔离普通会话。工作目录通过原生目录选择与 `workspaces.create` 添加，会话经 `sessions.create` 与 `sessionQuery.observeSession` 核对后登记。
+- **系统提示词策略**：内置基础模板为不可修改的代码常量；用户行为模板支持新建、编辑、删除与切换。提示词通过 agent 作用域 section 只注入已登记的 CANNESS 会话，切换模板后下一次模型请求生效。
+- **算子交付工作流**：新增 `operator_workflow`，支持 `start`、`design`、`blackbox`、`plan_parallel`、`freeze`、`rebaseline`、`whitebox`、`review`、`verify`、`reject`、`recover`、`disable`、`dashboard` 与 `status`。流程按 generation 在 `.canness/workflows/` 保存进度、候选与事件；评测前校验测试基线，导出前要求当前包通过审查，验收必须针对记录的导出源码提供独立 `test_script`，只有已验证且源码未变的当前包返回 `done: true`。默认不启用，未开启时沿用原流程。
+- **并行规划与模型验收**：`canness-generator` 新增 `roleProvider`、`roleModel` 与 `verifierModel`。`plan_parallel` 并行请求架构与测试角色，两个请求均无工具、无历史，全部成功才写入；`verify` 将规格、kernel、Golden、测试驱动与评测证据交给验收模型，回复须以独立一行的 `PASS` 开头。配置 `verifierModel` 后禁用手工 `review`。
+- **评测诊断**：`run_evaluation` 返回可选 `diagnosis`（`category`、`skill`、`steps`），按编译、精度、运行、性能与提交问题给出针对性排查步骤，并用于自动续轮提示与工作流报告。诊断不改变预算，也不授予重试权限。
+- **基线与候选恢复**：测试基线对 spec、Golden、测试驱动与额外依赖整体计算指纹；评测后按 generation 归档候选与证据，仅保存可编译且精度通过的包快照；排名只比较同一基线、同一采样口径的候选。`recover` 校验证据与包哈希后复制快照到独立目录，不修改当前源码与预算。
+- **离线工作流报告**：`operator_workflow({ action: "dashboard" })` 生成带内容安全策略的 HTML 报告，包含依赖图、下一步、候选排名、事件与最近诊断。
+- **文档**：新增[算子开发工作流](docs/guides/operator-workflow.md)与[从 CANNBot 借鉴完成机制](docs/reference/cannbot-comparison.md)，补充 `operator_workflow`、诊断字段与模型配置的说明。
+
+### 变更
+
+- 远端 NPU 可见设备改由远端容器或调度器分配；runner 与提交验证器不再设置或清除 `ASCEND_VISIBLE_DEVICES` / `ASCEND_RT_VISIBLE_DEVICES`，构建契约使用逻辑设备 0。`--device` 仅作 SoC 探测与绑定的兼容诊断编号，默认共享锁固定为 `/tmp/canness/davinci7.lock`。
+- 性能对照口径 `comparisonBasis` 纳入测试基线摘要，修改 Golden 或测试驱动后不再与旧结果混合比较。
+- 原“设置 → CANNESS”配置卡移入 CANNESS 工作台侧栏“服务器”面板。
+- 插件开发依赖对齐 DSH `0.2.2-rc.2` 与 Cordis `4.1.0`，新增 layout、sidebar、workspace、conversation 等客户端服务声明。
+
+### 修复
+
+- 重新评测、`reject` 或 `disable` 会清除当前包的审查、导出与验收记录，旧审批不再放行新结果。
+- 工作流在 `review`、`export` 与 `validate` 阶段重新校验基线指纹与当前包的通过状态；验收还要求匹配记录的导出目录与源码哈希。
+- 候选归档与恢复交叉核对包哈希、基线摘要、源码指纹与证据，拒绝损坏或不一致的快照。
+
 ## [1.0.0] - 2026-12-01
 
 升级步骤见 [1.0.0 升级说明](docs/contracts/1.0.0-migration.md)。

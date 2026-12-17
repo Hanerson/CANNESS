@@ -15,15 +15,15 @@ bundle 配置以 [cordis.patch.yml](../../plugin/cordis.patch.yml) 与各插件�
   `sshTopology: forwarded` 标明所选路径。CANNLab 托管转发会自动标明 `forwarded`。
   用 `preflight_evaluation({ remote: true })` 核对端点、容器标记和工具链版本。
 - `privateKeyPath` 默认空。配置私钥时优先使用私钥，否则从 `passwordEnv` 指定的 dsh 凭据引用解析密码。默认引用为 `CANNNESS_SSH_PASSWORD`。
-- 直接 SSH 和手工转发默认需要 `hostFingerprint`，填写通过受信任渠道取得的 OpenSSH `SHA256:…` 主机密钥指纹。旧配置确实需要临时放行时，可显式设置 `allowUnpinnedSsh: true`。通过设置卡创建的 CANNLab 托管转发沿用其连接方式。
-- `targetApproval` 是用户在设置卡中保存的目标确认编号。提交规格收到确认请求后，在设置卡刷新声明和探测对比，
+- 直接 SSH 和手工转发默认需要 `hostFingerprint`，填写通过受信任渠道取得的 OpenSSH `SHA256:…` 主机密钥指纹。旧配置确实需要临时放行时，可显式设置 `allowUnpinnedSsh: true`。通过服务器面板创建的 CANNLab 托管转发沿用其连接方式。
+- `targetApproval` 是用户在服务器面板中保存的目标确认编号。提交规格收到确认请求后，在服务器面板刷新声明和探测对比，
   核对后将编号填入并保存。编号绑定工作区、会话、SSH 端点、目标声明与探测结果，换会话或改目标后重新确认。
   清空编号会撤销后续提交的确认。Host 重启后可用工具输出中的编号，也可重新提交规格刷新对比。
 - `inbox`、`outbox` 采用 bundle 的 `/tmp/canness-a/inbox` 与 `/tmp/canness-a/outbox`，可改为账号可写的远端绝对路径。
 - `timeoutSec` 默认 `1800` 秒，runner 在自检、构建、运行和 profiler 阶段共用该预算，远端外层给结束与写报告留出余量。提交验收也从配置读取时限，通过独立的 `--timeout-sec` 执行。`pollIntervalMs` 默认 `2000` 毫秒。
 - `setEnv` 默认空，由 runner 探测 CANN 环境脚本。多套工具链可用显式路径固定版本。
-- `device` 可指定一个远端设备编号，例如 `"7"`。留空时插件使用 profile 的 `defaultDevice`，默认是设备 7。目标确认、预检、正式评测、提交验收和独立探针显式传递这个设备号。`deviceLock` 留空时，远端使用 `CANNESS_DAVINCI_LOCK` 或所选设备对应的 `/tmp/canness/davinci<ID>.lock`。直接调用远端 runner 且未指定设备时，仍可使用 `CANNESS_ASCEND_VISIBLE_DEVICES` 选择设备。
-- `readRoots` 默认放行 `/usr/local/Ascend`，可在设置卡编辑 JSON 数组。`[]` 表示清空这一配置项。
+- `device` 作为 SoC 探测与绑定的兼容诊断编号，例如 `"7"`，不用于选择执行设备；可见设备由远端容器或调度器分配。留空时插件使用 profile 的 `defaultDevice`，默认是 7。目标确认、预检、正式评测、提交验收和独立探针显式传递这个设备号。`deviceLock` 留空时，远端使用 `CANNESS_DAVINCI_LOCK` 或固定兼容锁 `/tmp/canness/davinci7.lock`。
+- `readRoots` 默认放行 `/usr/local/Ascend`，可在服务器面板编辑 JSON 数组。`[]` 表示清空这一配置项。
   从显式 `setEnv` 可推导版本目录或脚本所在目录。读取更高层的兄弟目录时，还会在远端向上查找最近的
   `bin/bisheng` 或 `version.info` 以确认安装根。读取时检查规范路径和符号链接边界，`/` 永远不放行。
 - `retainAttempts` 默认保留各 generation 最近 8 份成功评测包体，保留远端评测报告、日志和 `resultsPath`。

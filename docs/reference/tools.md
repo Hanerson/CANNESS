@@ -22,7 +22,7 @@
 
 ## 生成、打包与导出
 
-- `submit_spec({ spec, reset?, detected_soc?, confirm_target? })` 校验算子规格并创建 generation。同名算子默认沿用预算，显式 `reset: true` 可重新计数。将远端预检返回的型号作为 `detected_soc`。型号与声明不同，或首次声明可移植目标时，先返回 `requiresConfirmation`、`detected` 和 `declared`。请用户核对目标并将 `approvalId` 保存到 **设置 → CANNESS → 目标硬件确认**，然后传 `confirm_target: true`，再创建 generation。确认会随规格保存在工作区状态及包配置中。
+- `submit_spec({ spec, reset?, detected_soc?, confirm_target? })` 校验算子规格并创建 generation。同名算子默认沿用预算，显式 `reset: true` 可重新计数。将远端预检返回的型号作为 `detected_soc`。型号与声明不同，或首次声明可移植目标时，先返回 `requiresConfirmation`、`detected` 和 `declared`。请用户核对目标并将 `approvalId` 保存到 **CANNESS 工作台 → 服务器 → 目标硬件确认**，然后传 `confirm_target: true`，再创建 generation。确认会随规格保存在工作区状态及包配置中。
   - 迁移提示：`target_platform` 现在必须可解析。写 `arch_family`（`ascend910b`/`ascend910_93`/`ascend950`），或用 910B/A3/950 的短名与部件名（`Ascend910B2`、`Ascend910_9362`、`Ascend950PR_9579`）；其它型号（310P、910A 等）请显式声明 `mode: "portable"`，否则 `submit_spec` 与 `export_submission` 都会拒绝。
 - `write_operator({ kernel?, host?, api?, plugin?, provenance? })` 将提供的源码分别写到 `op_kernel/kernel.cpp`、`op_host/host.cpp`、`op_api/api.cpp` 和 `op_plugin/plugin.py`。每次至少提供一层。`provenance` 按层记录 `generated`、`adapted_from` 或 `copied_from`。后两者需要 `source`。如需核对声明的 `sha256`，同时提供工作区相对路径 `sourceFile`。无法读取的来源会标为 `unchecked`。
 - `write_package_file({ path: "golden.h", content })` 设置完整的精度参考，只接受 `golden.h`。它会更新生成目录以及已存在的包副本。之后运行 `build_test_package` 刷新包指纹。
@@ -51,7 +51,7 @@
 - 打包需要给每个维度填写具体的正整数。提交规格时返回的 `exportable` 和 `exportReason` 说明当前形状能否走自动导出。
 - 可选的 `tiling_hints`、`target_platform.cann_version` 和 `performance_target.reference` 用于补充规格上下文。
 - 目标硬件可用 `arch_family` 与部件名 `soc_version` 明确声明。保留已有的 `chip: "Ascend910B2"` 等明确写法。`mode: "portable"` 让同一 generation 按 `target_soc` 导出到多个微架构。可用 `chip` 或 `soc_version` 指定可移植 generation 的本地评测硬件。默认固定模式只允许兼容微架构的导出目标。910B 与 A3 都映射到 `dav-2201`，950 映射到 `dav-3510`。
-- 声明与探测型号不一致或选择 portable 时，工具返回目标对比和 `approvalId`。用户核对两者后，将编号保存到 **设置 → CANNESS → 目标硬件确认**，再由工具以 `confirm_target: true` 重试。
+- 声明与探测型号不一致或选择 portable 时，工具返回目标对比和 `approvalId`。用户核对两者后，将编号保存到 **CANNESS 工作台 → 服务器 → 目标硬件确认**，再由工具以 `confirm_target: true` 重试。
 - `launch.block_dim`、`launch.tile_length`（元素数）和 `launch.workspace_bytes` 可指定启动参数。kernel 通过 `GET_TILING_DATA(t, tiling)` 读取 tiling，使用 `CannessAttrs(tiling, t.workspaceSize)` 读取运行时属性。
 - `attrs` 支持有限数值、布尔值及字符串，供 kernel 和 golden 使用。`attrs_derived` 目前支持将已声明的数值属性按 `log_positive_or_one` 在 host 侧变换。
 - `accuracy.absThreshold` 和 `accuracy.relThreshold` 可覆盖浮点容差。`input_specs[i].input_values` 可注入边界值，包括 `"nan"`、`"+inf"`、`"-inf"`。

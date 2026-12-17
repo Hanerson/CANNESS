@@ -1,9 +1,9 @@
 # CANNESS
 
-[简体中文](README.md) · [Documentation](docs/README.md) · [Download v1.0.0](https://github.com/Hanerson/CANNESS/releases/tag/v1.0.0) · [Changelog](CHANGELOG.md) · [1.0.0 migration](docs/contracts/1.0.0-migration.md)
+[简体中文](README.md) · [Documentation](docs/README.md) · [Download v1.1.0](https://github.com/Hanerson/CANNESS/releases/tag/v1.1.0) · [Changelog](CHANGELOG.md) · [1.1.0 migration](docs/contracts/1.1.0-migration.md)
 
 ![CI](https://github.com/Hanerson/CANNESS/actions/workflows/ci.yml/badge.svg)
-![version](https://img.shields.io/badge/version-1.0.0-blue)
+![version](https://img.shields.io/badge/version-1.1.0-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 ![node](https://img.shields.io/badge/node-%E2%89%A524.9-brightgreen)
 
@@ -39,10 +39,10 @@ hardware evaluation needs a reachable SSH endpoint.
 
 ## Install
 
-The [GitHub Release](https://github.com/Hanerson/CANNESS/releases/tag/v1.0.0) includes the prebuilt `dsh-canness-1.0.0.tgz` and its SHA-256 checksum. The commands below build and load the plugin from the same tagged source.
+The [GitHub Release](https://github.com/Hanerson/CANNESS/releases/tag/v1.1.0) includes the prebuilt `dsh-canness-1.1.0.tgz` and its SHA-256 checksum. The commands below build and load the plugin from the same tagged source.
 
 ```bash
-git clone --branch v1.0.0 https://github.com/Hanerson/CANNESS.git
+git clone --branch v1.1.0 https://github.com/Hanerson/CANNESS.git
 cd CANNESS
 pnpm --dir plugin install --frozen-lockfile
 pnpm --dir plugin build
@@ -59,11 +59,13 @@ Use your own absolute checkout path. Then enter the CANNESS workbench and open *
   rejected and shows both the expected and the received fingerprint.
 - **CANNLab**: authorize in the browser, pick an environment, and let the plugin open the local forward; host key
   handling follows the managed tunnel.
-- **Remote directories and device**: set `inbox`, `outbox`, `device` and `deviceLock`. Temporary directories are flagged
-  as non-persistent; use a durable path if artifacts must survive an environment restart.
+- **Remote directories and device**: set `inbox`, `outbox`, `device` and `deviceLock`. Visible devices come from the
+  remote container or scheduler; `device` is only a compatibility diagnostic label and `deviceLock` configures the shared
+  lock. Temporary directories are flagged as non-persistent; use a durable path if artifacts must survive an environment
+  restart.
 
 The bundled knowledge base is used by default; a custom corpus can be pointed at by absolute path in the profile. See the
-[setup guide](docs/guides/setup.md) and the [1.0.0 migration note](docs/contracts/1.0.0-migration.md) for upgrades.
+[setup guide](docs/guides/setup.md) and the [1.1.0 migration note](docs/contracts/1.1.0-migration.md) for upgrades.
 
 ## Workflow
 
@@ -98,7 +100,7 @@ writes are atomic, and a new generation never overwrites the previous one's repo
 ## Repository layout
 
 ```
-plugin/src            dsh services: specification, packaging, evaluation, loop, CANNLab routes, settings card
+plugin/src            dsh services: specification, packaging, evaluation, loop, CANNLab routes, workbench and prompt policy
 plugin/remote         runner and submission validator executed on the target
 plugin/templates      build contract, CANNBench export templates, local validation templates
 plugin/knowledge_base structured knowledge entries and root notes
@@ -157,6 +159,7 @@ to continue on `staleBuild`. Remote-script regressions run with
 - [Configuration reference](docs/reference/configuration.md)
 - [Knowledge base design](docs/design/06-knowledge-base.md) and [authoring guide](docs/guides/knowledge-base-authoring.md)
 - [Plugin architecture](docs/design/05-plugin-architecture.md)
+- [CANNESS workbench, session isolation and system prompt policy](docs/design/07-workbench.md)
 - [Documentation index](docs/README.md), [archive](docs/archive/README.md), [acceptance records](tickets/TODO.md)
 
 ## Contributing and security
