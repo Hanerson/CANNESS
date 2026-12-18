@@ -2,7 +2,7 @@
 
 import { expect, test } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
-import type { SettingsFormPathOp, SettingsFormScope } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { SettingsFormPathOp, SettingsFormScope } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
   EvalCardController, type CannlabApi, type EvalSettings,
 } from '../src/client/eval-card-controller.ts'

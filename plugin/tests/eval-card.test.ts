@@ -1,11 +1,11 @@
 import { expect, test, vi } from 'vitest'
 import { Children, isValidElement, type ReactElement, type ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Feedback } from '../src/client/feedback.tsx'
 import { EvalCard, type EvalCardProps } from '../src/client/EvalCard.tsx'
 import { en, zh } from '../src/client/locales.ts'
 import { EvalCardController, EVAL_NS, type EvalSettings } from '../src/client/eval-card-controller.ts'
-import type { SettingsFormPathOp, SettingsFormScope } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { SettingsFormPathOp, SettingsFormScope } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
 /** Resolve once a save settles: a scope mutation or a credentials call ran. */
 async function settled(condition: () => boolean): Promise<void> {
@@ -125,7 +125,7 @@ test.each(['"/opt/cann"', '["relative"]', '["/opt/.."]', '["/opt", false]'])('in
   card.dispose()
 })
 
-type CardElement = ReactElement<{ children?: ReactNode; role?: string; id?: string; hint?: string; onClick?: () => void }>
+type CardElement = ReactElement<{ children?: ReactNode; kind?: string; id?: string; hint?: string; onClick?: () => void }>
 
 /** Walk the card's React output while keeping host controls as inspectable elements. */
 function cardElements(node: ReactNode): CardElement[] {
@@ -158,7 +158,7 @@ test('the actual CANNLab card offers Disconnect only after an applied tunnel and
       return { ok: false, reason: 'sign-in failed' }
     },
   })
-  const disconnectButton = (elements: CardElement[]) => elements.find(node => node.type === Button && node.props.children === en.cannlabDisconnect)
+  const disconnectButton = (elements: CardElement[]) => elements.find(node => node.type === 'button' && node.props.children === en.cannlabDisconnect)
   expect(disconnectButton(renderCard(card))).toBeUndefined()
   await card.refreshCannlab()
   expect(disconnectButton(renderCard(card))).toBeDefined()
@@ -166,7 +166,7 @@ test('the actual CANNLab card offers Disconnect only after an applied tunnel and
   face.connectCannlab()
   await settled(() => face.hooks.evalCard.getSnapshot().cannlab.status === 'error')
   const elements = renderCard(card)
-  expect(elements.find(node => node.props.role === 'alert')?.props.children).toContain('sign-in failed')
+  expect(elements.find(node => node.type === Feedback && node.props.kind === 'error')?.props.children).toContain('sign-in failed')
   expect(elements.some(node => node.props.children === 'HTTP 401')).toBe(true)
   expect(elements.filter(node => node.type === 'details').some(node => cardElements(node.props.children).some(child => child.props.children === 'HTTP 401'))).toBe(false)
   card.dispose()
@@ -190,7 +190,7 @@ test('target comparison displays both SoCs and stages the ID only on request', a
     detectedSoc: 'Ascend950DT_9599',
   } as const))
   const card = new EvalCardController(fakeCtx({}).ctx, scope.scope, undefined, undefined, loadReview)
-  const findButton = (label: string) => renderCard(card).find(node => node.type === Button && node.props.children === label)
+  const findButton = (label: string) => renderCard(card).find(node => node.type === 'button' && node.props.children === label)
   const face = card.inject()
 
   findButton(en.targetReviewRefresh)!.props.onClick!()

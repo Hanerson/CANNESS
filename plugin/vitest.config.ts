@@ -7,6 +7,9 @@ const root = path.dirname(fileURLToPath(import.meta.url))
 const emptyCssStub = path.resolve(root, 'tests/stubs/empty.css.js')
 const clientStoreStub = path.resolve(root, 'tests/stubs/client-store.js')
 const HOST_STUB_ID = '\0canness-host-stub'
+// v0.3 publishes these as dynamic browser plugins; Node tests consume their sources.
+const primitivesSource = path.resolve(root, 'node_modules/@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts')
+const slotsSource = path.resolve(root, 'node_modules/@deepseek-ai/dsh-client-ui-slots/src/client/index.ts')
 
 /**
  * Host-workspace packages the published primitives barrel value-imports.
@@ -36,6 +39,8 @@ const HOST_PACKAGE_IDS = [
   'micromark-extension-math',
   '@deepseek-ai/dsh-util-workspace-path',
   '@deepseek-ai/dsh-util-code-language',
+  '@deepseek-ai/dsh-util-file-drag',
+  'mdast',
 ]
 
 function isHostPackage(id: string): boolean {
@@ -56,6 +61,12 @@ function stubHostImports(): Plugin {
     resolveId(id) {
       // Real store JS imports zustand/immer, which the published tarball does not ship.
       if (id === '@deepseek-ai/dsh-client-store') return clientStoreStub
+      if (id === '@deepseek-ai/dsh-client-ui-primitives' || id === '@deepseek-ai/dsh-client-ui-primitives/client') {
+        return primitivesSource
+      }
+      if (id === '@deepseek-ai/dsh-client-ui-slots' || id === '@deepseek-ai/dsh-client-ui-slots/client') {
+        return slotsSource
+      }
       if (id === HOST_STUB_ID || id === '/@id/canness-host-stub') return HOST_STUB_ID
       if (isHostPackage(id)) return HOST_STUB_ID
       if (id.endsWith('.css')) return emptyCssStub
@@ -87,7 +98,7 @@ export default stub
     transform(code, id) {
       if (!id.replace(/\\/g, '/').includes('/dsh-client-ui-primitives/')) return
       const next = code.replace(
-        /import\s+(?:([A-Za-z_$][\w$]*)\s*,\s*)?(?:\*\s+as\s+([A-Za-z_$][\w$]*)|\{([^}]*)\}|([A-Za-z_$][\w$]*))\s+from\s+["']([^"']+)["']\s*;?/g,
+        /import\s+(?:([A-Za-z_$][\w$]*)\s*,\s*)?(?:\*\s+as\s+([A-Za-z_$][\w$]*)|\{([^}]*)\}|([A-Za-z_$][\w$]*))\s+from\s+["']([^"']+)["'][ \t]*;?/g,
         (match, mixedDefault: string | undefined, namespace: string | undefined, named: string | undefined, defaultName: string | undefined, source: string) => {
           if (!isHostPackage(source)) return match
           const stubId = `__cannessHostStub${stubSeq++}`
@@ -118,7 +129,12 @@ export default defineConfig({
     // Vite must transform the primitives barrel so stubs bind its host imports.
     server: {
       deps: {
-        inline: ['@deepseek-ai/dsh-client-ui-primitives'],
+        inline: [
+          '@deepseek-ai/dsh-client-ui-primitives',
+          '@deepseek-ai/dsh-client-ui-primitives/client',
+          '@deepseek-ai/dsh-client-ui-slots',
+          '@deepseek-ai/dsh-client-ui-slots/client',
+        ],
       },
     },
   },

@@ -1,6 +1,6 @@
 /** Locale bundles for the CANNESS settings card. */
 
-import type { SettingsFormLabels } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { SettingsFormLabels } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
 /** Locale keys the card renders. */
 export type CannessSettingsLocaleKey =

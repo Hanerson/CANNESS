@@ -33,13 +33,14 @@ process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'canness-api-home-'))
 interface Route {
   kind: 'exact' | 'prefix'
   path: string
-  handler: (req: unknown, res: unknown) => void | Promise<void>
+  auth?: 'required'
+  handler: (req: unknown, res: unknown, peer?: { principal: { kind: string } }) => void | Promise<void>
 }
+
+const OWNER = { principal: { kind: 'owner' } } as const
 
 /** A composition that answers the four services `apply` reads. */
 function fakeComposition(options: {
-  reject?: boolean
-  noConnection?: boolean
   credentials?: { resolve(ref: string): Promise<{ value: string } | undefined>, set(): Promise<void>, unset(): Promise<void> }
   webServer?: { register(route: Route): () => void }
 } = {}) {
@@ -58,9 +59,6 @@ function fakeComposition(options: {
     effect(fn: () => unknown) { return fn() },
     get(name: string) {
       if (name === 'webServer') return webServer
-      if (name === 'connection' && !options.noConnection) {
-        return { requestRejection: () => options.reject === true ? 401 : undefined }
-      }
       if (name === 'credentials') return options.credentials
       return undefined
     },
@@ -80,7 +78,7 @@ async function serve(routes: Route[]): Promise<{ base: string, close: () => Prom
       res.end()
       return
     }
-    void route.handler(req, res)
+    void route.handler(req, res, OWNER)
   })
   await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve) })
   const { port } = server.address() as AddressInfo
@@ -104,7 +102,7 @@ const realFetch = globalThis.fetch
 
 async function signedInFrom(routes: Route[]): Promise<boolean> {
   const response = { setHeader() {}, end: vi.fn() }
-  await routes.find(route => route.path === CANNLAB_STATUS_PATH)!.handler({ method: 'GET' }, response)
+  await routes.find(route => route.path === CANNLAB_STATUS_PATH)!.handler({ method: 'GET' }, response, OWNER)
   return JSON.parse(response.end.mock.calls[0][0]).signedIn as boolean
 }
 
@@ -113,7 +111,7 @@ async function postConnect(routes: Route[]): Promise<void> {
     method: 'POST', headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
   })
   const response = { setHeader() {}, flushHeaders() {}, write() {}, end() {} }
-  await routes.find(route => route.path === CANNLAB_CONNECT_PATH)!.handler(request, response)
+  await routes.find(route => route.path === CANNLAB_CONNECT_PATH)!.handler(request, response, OWNER)
 }
 
 afterEach(() => {
@@ -121,23 +119,24 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('trust fence', () => {
-  it('rejects every route before its handler runs', async () => {
-    const { ctx, routes } = fakeComposition({ reject: true })
+describe('authentication', () => {
+  it('requires authentication and admits only the owner peer', async () => {
+    const { ctx, routes } = fakeComposition()
     apply(ctx, config)
-    const server = await serve(routes)
-    try {
-      const probe = await fetch(`${server.base}${PROBE_PATH}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
-      const status = await fetch(`${server.base}${CANNLAB_STATUS_PATH}`)
-      const connect = await fetch(`${server.base}${CANNLAB_CONNECT_PATH}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
-      expect([probe.status, status.status, connect.status]).toEqual([401, 401, 401])
-    } finally {
-      await server.close()
-    }
+    expect(routes).toHaveLength(5)
+    expect(routes.every(route => route.auth === 'required')).toBe(true)
+    const route = routes.find(candidate => candidate.path === PROBE_PATH)!
+    const viewer = { statusCode: 200, setHeader() {}, end: vi.fn() }
+    await route.handler({ method: 'POST', headers: {} }, viewer, { principal: { kind: 'viewer' } })
+    expect(viewer.statusCode).toBe(403)
+    expect(viewer.end).toHaveBeenCalled()
+    const anonymous = { statusCode: 200, setHeader() {}, end: vi.fn() }
+    await route.handler({ method: 'POST', headers: {} }, anonymous)
+    expect(anonymous.statusCode).toBe(401)
   })
 })
 
-it('returns only the pending target review for the requested endpoint after checking authentication', async () => {
+it('returns only the pending target review for the requested endpoint', async () => {
   const endpoint = 'review-npu:22'
   const review = {
     approvalId: 'canness-' + 'a'.repeat(24), operator: 'LogSoftmax',
@@ -145,18 +144,16 @@ it('returns only the pending target review for the requested endpoint after chec
     detected: null, detectedSoc: 'Unknown SoC',
   } as const
   setPendingTargetReview(endpoint, review)
-  const request = async (givenEndpoint: unknown, security?: { reject?: boolean; noConnection?: boolean }) => {
-    const { ctx, routes } = fakeComposition(security)
+  const request = async (givenEndpoint: unknown) => {
+    const { ctx, routes } = fakeComposition()
     apply(ctx, config)
     const response = { statusCode: 200, setHeader() {}, end: vi.fn() }
     const body = Buffer.from(JSON.stringify({ endpoint: givenEndpoint }))
     const req = Object.assign(Readable.from([body]), { method: 'POST', headers: { 'content-type': 'application/json' } })
-    await routes.find(route => route.path === TARGET_REVIEW_PATH)!.handler(req, response)
+    await routes.find(route => route.path === TARGET_REVIEW_PATH)!.handler(req, response, OWNER)
     return response
   }
   try {
-    expect((await request(endpoint, { reject: true })).statusCode).toBe(401)
-    expect((await request(endpoint, { noConnection: true })).statusCode).toBe(401)
     expect((await request(null)).statusCode).toBe(400)
     expect((await request('another-npu:22')).end).toHaveBeenCalledWith('null')
     expect((await request(endpoint)).end).toHaveBeenCalledWith(JSON.stringify(review))

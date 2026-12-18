@@ -17,7 +17,7 @@ import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client
 import {
   SettingsFormModel, settingsNumberField, settingsTextField,
   type SettingsFieldSpec, type SettingsFieldState, type SettingsFormActions, type SettingsFormScope, type SettingsFormShell,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ProbeOutcome, ProbeReason } from '../probe-contract.ts'
 import type { CannlabEvent, CannlabResult, CannlabStatus, CannlabTarget } from '../cannlab/types.ts'
 import type { PendingTargetReview } from '../target-review.js'

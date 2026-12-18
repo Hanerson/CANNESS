@@ -13,7 +13,9 @@ export interface WorkbenchActions {
   startNewTask(): void
   setComposerText(text: string): void
   selectWorkspace(workspaceId: string): void
+  selectModel(id: string): void
   openSession(sessionId: string): void
+  deleteSession(sessionId: string): Promise<boolean>
   newSession(workspaceId?: string): Promise<boolean>
   addDirectory(): Promise<boolean>
   openAddDialog(): void
@@ -56,7 +58,9 @@ export function createWorkbenchFace(workbench: WorkbenchClient, prompts: PromptC
       startNewTask: () => { workbench.startNewTask() },
       setComposerText: (text) => { workbench.setComposerText(text) },
       selectWorkspace: (workspaceId) => { workbench.selectWorkspace(workspaceId) },
+      selectModel: id => { workbench.selectModel(id) },
       openSession: (sessionId) => { workbench.openSession(sessionId) },
+      deleteSession: sessionId => workbench.deleteSession(sessionId),
       newSession: workspaceId => workbench.newSession(workspaceId),
       addDirectory: () => workbench.addDirectory(),
       openAddDialog: () => { workbench.openAddDialog() },

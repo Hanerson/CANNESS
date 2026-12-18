@@ -9,10 +9,10 @@
  * with no open session it had nowhere to run, and when it did run it wrote
  * command lifecycle events into the user's transcript.
  *
- * Trust has one home: every route asks the composition's `connection` service
- * for a rejection first (`requestRejection`), which carries the Host/Origin
- * fence and browser authentication. Bodies are bounded and validated at the
- * wire; nothing here echoes a token or a private key into a response.
+ * Trust has one home: the composition's WebServer authenticates every route
+ * with its required policy and source checks; the handlers additionally admit
+ * only an owner Peer. Bodies are bounded and validated at the wire; nothing
+ * here echoes a token or a private key into a response.
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -30,7 +30,7 @@ import { readPendingTargetReview } from './target-review.js'
 /** Cordis function-plugin name. */
 export const name = 'canness-remote'
 
-/** The route carrier; `connection` is read reflectively so a minimal profile still mounts. */
+/** The route carrier. */
 export const inject = ['webServer']
 
 /** Route paths, also used by the browser half. */
@@ -62,9 +62,9 @@ export const Config = z.object({
   instance: z.string().default('').volatile(),
 })
 
-/** The trust surface this module consumes. */
-interface ConnectionLike {
-  requestRejection(request: { readonly headers: IncomingMessage['headers'] }): 401 | 403 | undefined
+/** The admitted Peer's principal: administrative routes accept only the owner. */
+interface PeerLike {
+  readonly principal: { readonly kind: string }
 }
 
 /**
@@ -86,7 +86,8 @@ interface WebServerLike {
   register(route: {
     kind: 'exact' | 'prefix'
     path: string
-    handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>
+    auth?: 'required'
+    handler: (req: IncomingMessage, res: ServerResponse, peer?: PeerLike) => void | Promise<void>
   }): () => void
 }
 
@@ -159,7 +160,7 @@ function keyDirOf(config: Config): string {
 
 /**
  * Register the remote-connection and target-review routes.
- * @param ctx - the plugin context carrying `webServer` (and usually `connection`).
+ * @param ctx - the plugin context carrying `webServer`.
  * @param config - resolved plugin configuration.
  */
 export function apply(ctx: Context, config: Config): void {
@@ -170,15 +171,12 @@ export function apply(ctx: Context, config: Config): void {
     logPath: setting(config.logPath, ''),
     instance: setting(config.instance, ''),
   }
-  const connection = (): ConnectionLike | undefined => ctx.get('connection') as ConnectionLike | undefined
   const webServer = (): WebServerLike => Reflect.get(ctx, 'webServer') as WebServerLike
 
-  /** Answer an unauthenticated or cross-origin request; true when it was rejected. */
-  const rejected = (req: IncomingMessage, res: ServerResponse, requireConnection = false): boolean => {
-    const check = connection()
-    const rejection = check === undefined ? (requireConnection ? 401 : undefined) : check.requestRejection(req)
-    if (rejection === undefined) return false
-    res.statusCode = rejection
+  /** Answer a non-owner request; true when it was rejected. */
+  const denied = (res: ServerResponse, peer: PeerLike | undefined): boolean => {
+    if (peer?.principal.kind === 'owner') return false
+    res.statusCode = peer === undefined ? 401 : 403
     res.end()
     return true
   }
@@ -186,8 +184,9 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => webServer().register({
     kind: 'exact',
     path: TARGET_REVIEW_PATH,
-    handler: async (req, res) => {
-      if (rejected(req, res, true)) return
+    auth: 'required',
+    handler: async (req, res, peer) => {
+      if (denied(res, peer)) return
       if (req.method !== 'POST') {
         sendMethodNotAllowed(res, 'POST')
         return
@@ -209,8 +208,9 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => webServer().register({
     kind: 'exact',
     path: PROBE_PATH,
-    handler: async (req, res) => {
-      if (rejected(req, res)) return
+    auth: 'required',
+    handler: async (req, res, peer) => {
+      if (denied(res, peer)) return
       if (req.method !== 'POST') {
         sendMethodNotAllowed(res, 'POST')
         return
@@ -237,8 +237,9 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => webServer().register({
     kind: 'exact',
     path: CANNLAB_STATUS_PATH,
-    handler: async (req, res) => {
-      if (rejected(req, res)) return
+    auth: 'required',
+    handler: async (req, res, peer) => {
+      if (denied(res, peer)) return
       if (req.method !== 'GET') {
         sendMethodNotAllowed(res, 'GET')
         return
@@ -253,8 +254,9 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => webServer().register({
     kind: 'exact',
     path: CANNLAB_DISCONNECT_PATH,
-    handler: async (req, res) => {
-      if (rejected(req, res)) return
+    auth: 'required',
+    handler: async (req, res, peer) => {
+      if (denied(res, peer)) return
       if (req.method !== 'POST') {
         sendMethodNotAllowed(res, 'POST')
         return
@@ -267,8 +269,9 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => webServer().register({
     kind: 'exact',
     path: CANNLAB_CONNECT_PATH,
-    handler: async (req, res) => {
-      if (rejected(req, res)) return
+    auth: 'required',
+    handler: async (req, res, peer) => {
+      if (denied(res, peer)) return
       if (req.method !== 'POST') {
         sendMethodNotAllowed(res, 'POST')
         return

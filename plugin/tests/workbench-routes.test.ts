@@ -13,14 +13,18 @@ import { apply, PROMPTS_PATH, WORKBENCH_PATH } from '../src/workbench.js'
 interface Route {
   kind: 'exact' | 'prefix'
   path: string
-  handler: (req: unknown, res: unknown) => void | Promise<void>
+  auth?: 'required'
+  handler: (req: unknown, res: unknown, peer?: { principal: { kind: string } }) => void | Promise<void>
 }
 
 interface Composition {
   base: string
   close: () => Promise<void>
   requests: Array<{ path: string; method: string; body: string }>
+  routes: Route[]
 }
+
+const OWNER = { principal: { kind: 'owner' } } as const
 
 const cleanups: Array<() => Promise<void>> = []
 
@@ -32,7 +36,7 @@ function workspacePath(name: string): string {
   return join(tmpdir(), `canness-workbench-${name}`)
 }
 
-function fakeCtx(options: { reject?: boolean } = {}): { ctx: Context; routes: Route[] } {
+function fakeCtx(): { ctx: Context; routes: Route[] } {
   const routes: Route[] = []
   const workspaceA = workspacePath('a')
   const workspaceB = workspacePath('b')
@@ -74,9 +78,6 @@ function fakeCtx(options: { reject?: boolean } = {}): { ctx: Context; routes: Ro
       return fn()
     },
     get(name: string) {
-      if (name === 'connection') {
-        return { requestRejection: () => options.reject === true ? 401 : undefined }
-      }
       if (name === 'workspaceController') return workspaceController
       if (name === 'sessionQuery') return sessionQuery
       return undefined
@@ -85,9 +86,9 @@ function fakeCtx(options: { reject?: boolean } = {}): { ctx: Context; routes: Ro
   return { ctx: ctx as unknown as Context, routes }
 }
 
-async function serve(options: { reject?: boolean } = {}): Promise<Composition> {
+async function serve(): Promise<Composition> {
   process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'canness-workbench-home-'))
-  const { ctx, routes } = fakeCtx(options)
+  const { ctx, routes } = fakeCtx()
   apply(ctx)
   const requests: Composition['requests'] = []
   const server = createServer((req, res) => {
@@ -101,13 +102,14 @@ async function serve(options: { reject?: boolean } = {}): Promise<Composition> {
       return
     }
     requests.push({ path, method: req.method ?? '', body: '' })
-    void route.handler(req, res)
+    void route.handler(req, res, OWNER)
   })
   await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve) })
   const { port } = server.address() as AddressInfo
   const composition: Composition = {
     base: `http://127.0.0.1:${String(port)}`,
     requests,
+    routes,
     close: async () => { await new Promise<void>(resolve => { server.close(() => { resolve() }) }) },
   }
   cleanups.push(composition.close)
@@ -196,9 +198,16 @@ describe('CANNESS workbench Host routes', () => {
     expect(removed.value.activeId).toBe('base')
   })
 
-  it('rejects requests when the connection trust fence rejects them', async () => {
-    const { base } = await serve({ reject: true })
-    expect((await fetch(`${base}${WORKBENCH_PATH}`)).status).toBe(401)
-    expect((await fetch(`${base}${PROMPTS_PATH}`)).status).toBe(401)
+  it('requires authenticated owner requests on both routes', async () => {
+    const { routes } = await serve()
+    expect(routes).toHaveLength(2)
+    expect(routes.every(route => route.auth === 'required')).toBe(true)
+    const route = routes.find(candidate => candidate.path === WORKBENCH_PATH)!
+    const viewer = { statusCode: 200, setHeader() {}, end: () => {} }
+    await route.handler({ method: 'GET' }, viewer, { principal: { kind: 'viewer' } })
+    expect(viewer.statusCode).toBe(403)
+    const anonymous = { statusCode: 200, setHeader() {}, end: () => {} }
+    await route.handler({ method: 'GET' }, anonymous)
+    expect(anonymous.statusCode).toBe(401)
   })
 })

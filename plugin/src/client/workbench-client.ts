@@ -48,6 +48,8 @@ export interface WorkbenchUiState {
   membership: WorkbenchView | null
   workspaces: WorkbenchWorkspaceRow[]
   selectedWorkspaceId: string
+  models: Array<{ id: string; label: string; provider: string; model: string }>
+  selectedModelId: string
   activeSessionId: string
   busy: boolean
   adding: boolean
@@ -195,6 +197,8 @@ export class WorkbenchClient {
     membership: null,
     workspaces: [],
     selectedWorkspaceId: '',
+    models: [],
+    selectedModelId: '',
     activeSessionId: '',
     busy: false,
     adding: false,
@@ -205,6 +209,7 @@ export class WorkbenchClient {
 
   private readonly lifetime = new AbortController()
   private started = false
+  private catalogGeneration = 0
   private refreshing: Promise<void> | undefined
   private poll: ReturnType<typeof setInterval> | undefined
   private pendingOpen: string | undefined
@@ -251,13 +256,21 @@ export class WorkbenchClient {
     })
     this.installNavigation()
     const layout = this.layout()
+    const refreshModels = (): void => { void this.refreshModels() }
     const stops = [
+      this.ctx.remote.$on('llm/models-updated', refreshModels),
+      this.ctx.remote.$on('llm/adapters-updated', refreshModels),
+      this.ctx.remote.$on('settings/document-updated', refreshModels),
+      this.ctx.remote.$on('credentials/record-updated', refreshModels),
+      this.ctx.remote.$on('credentials/reference-updated', refreshModels),
+      this.ctx.on('connection/reset', refreshModels),
       layout.panelInfo.subscribe(() => { this.onPanelChange() }),
       this.sessions().list.subscribe(() => { this.onCatalogChange() }),
       this.workspaces().list.subscribe(() => { this.onCatalogChange() }),
     ]
     this.onCatalogChange()
     this.onPanelChange()
+    refreshModels()
     void this.refresh()
     this.poll = setInterval(() => {
       if (typeof document === 'undefined' || document.visibilityState !== 'hidden') void this.refresh()
@@ -273,6 +286,44 @@ export class WorkbenchClient {
       if (this.pendingTimer !== undefined) clearTimeout(this.pendingTimer)
       this.pendingTimer = undefined
     }
+  }
+
+  async refreshModels(): Promise<void> {
+    const generation = ++this.catalogGeneration
+    try {
+      const result = await this.ctx.remote.models.catalog()
+      if (!result.ok) throw new Error(result.error.message)
+      if (generation !== this.catalogGeneration || this.lifetime.signal.aborted) return
+      const models = result.value.groups.flatMap(group => group.models.map(model => ({
+        id: JSON.stringify([group.id, model.id]), label: `${model.name || model.id} · ${group.name || group.id}`,
+        provider: group.id, model: model.id,
+      })))
+      const state = this.store.getSnapshot()
+      const selectedModelId = models.some(item => item.id === state.selectedModelId) ? state.selectedModelId : ''
+      this.store.set({ ...state, models, selectedModelId })
+    } catch (error) {
+      if (generation === this.catalogGeneration && !this.lifetime.signal.aborted) {
+        this.report(messageOf(error, '无法加载模型列表。'))
+      }
+    }
+  }
+
+  selectModel(id: string): void {
+    const state = this.store.getSnapshot()
+    if (!state.busy && (!id || state.models.some(item => item.id === id))) {
+      this.store.set({ ...state, selectedModelId: id })
+    }
+  }
+
+  private async applyModel(sessionId: string, state: WorkbenchUiState): Promise<void> {
+    if (!state.selectedModelId) return
+    const selected = state.models.find(item => item.id === state.selectedModelId)
+    if (!selected) throw new Error('所选模型不可用。')
+    const result = await this.ctx.remote.session.selectModel({
+      sessionId: sessionId as Parameters<typeof this.ctx.remote.session.selectModel>[0]['sessionId'],
+      provider: selected.provider, model: selected.model,
+    })
+    if (!result.ok) throw new Error(result.error.message)
   }
 
   private installNavigation(): void {
@@ -442,7 +493,7 @@ export class WorkbenchClient {
     })
     let selectedWorkspaceId = state.selectedWorkspaceId
     if (!registeredWorkspaces.has(selectedWorkspaceId)) selectedWorkspaceId = rows[0]?.workspaceId ?? ''
-    const activeSessionId = current !== undefined && this.isOwned(current) ? current : ''
+    const activeSessionId = current !== undefined && !archived.has(current) && this.isOwned(current) ? current : ''
     const next: WorkbenchUiState = {
       ...state,
       workspaces: rows,
@@ -833,6 +884,7 @@ export class WorkbenchClient {
         await this.registerSession(target, sessionId)
       }
       await this.waitForSession(sessionId)
+      await this.applyModel(sessionId, state)
       if (this.store.getSnapshot().mode !== 'canness') {
         this.store.set({ ...this.store.getSnapshot(), busy: false })
         return true
@@ -873,6 +925,7 @@ export class WorkbenchClient {
       })
       try {
         const binding = await reference.ready
+        await this.applyModel(sessionId, state)
         const input = conversation.input.for(binding.ctx)
         const result = conversation.input.requestDraftInitialization(binding, {
           prompt: text,
@@ -890,6 +943,25 @@ export class WorkbenchClient {
     } catch (error) {
       this.store.set({ ...this.store.getSnapshot(), busy: false, error: messageOf(error, '无法开始 CANNESS 会话。') })
       return false
+    }
+  }
+
+  /** Remove a confirmed row via DSH's reversible archive, without stopping running work. */
+  async deleteSession(sessionId: string): Promise<boolean> {
+    const state = this.store.getSnapshot()
+    if (state.mode !== 'canness' || state.busy || this.lifetime.signal.aborted) return false
+    if (!this.isOwned(sessionId) || !state.workspaces.some(ws => ws.sessions.some(row => row.sessionId === sessionId))) return false
+    this.store.set({ ...state, busy: true, error: '', notice: '' })
+    try {
+      await this.navigation().archiveSession(sessionId)
+      this.rebuild()
+      this.guard()
+      return true
+    } catch (error) {
+      this.store.set({ ...this.store.getSnapshot(), error: messageOf(error, '归档 CANNESS 会话失败。') })
+      return false
+    } finally {
+      this.store.set({ ...this.store.getSnapshot(), busy: false })
     }
   }
 

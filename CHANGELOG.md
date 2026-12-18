@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### 变更
+
+- 支持 DSH `0.3.0-rc.3`：`engines.dsh` 改为 `^0.3.0-rc.3`，peer 与开发依赖对齐 Cordis `4.2.1`、DSH `0.3.0-rc.3`、Schemastery `3.20.1` 与 React 19；客户端改用包的 `/client` 入口。Node.js 要求对齐 DSH 的 `^24.22.3 || >=26.13.1`。
+- Web 路由改用 DSH 的 WebServer 认证策略（`auth: 'required'`），并只接受 owner Peer；移除对已删除的 `connection.requestRejection` 调用。
+- 启动健康检查支持 `^` 与 `~` 版本范围。
+
+### 修复
+
+- Windows 导出优先调用系统自带 bsdtar，避免 PATH 中的 GNU tar 抢先处理导致 CANNBench ZIP 生成失败。
+
 ## [1.1.0] - 2026-12-17
 
 升级步骤见 [1.1.0 升级说明](docs/contracts/1.1.0-migration.md)。CANNESS 工作台的设计文档见[工作台、会话隔离与系统提示词策略](docs/design/07-workbench.md)。

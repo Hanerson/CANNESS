@@ -1,9 +1,8 @@
 /**
- * CANNESS browser half: the Settings-panel card for the canness-eval entry.
- * The card registers into `settings.section` while the Host serves the
- * canness-eval namespace, so a deployment without the plugin shows no trace
- * of it. The password control writes through the credentials domain; every
- * other field saves through the shared settings form into the profile patch.
+ * CANNESS browser half: the server-config panel for the canness-eval entry and
+ * the workbench UI. The password control writes through the credentials
+ * domain; every other field saves through the shared settings form into the
+ * profile patch.
  */
 
 // Type-only: pulls the locale plugin's Context merge (ctx.locale).
@@ -21,7 +20,7 @@ import { en, zh, type CannessSettingsLocaleKey } from './locales.ts'
 import { connectCannlab, disconnect, probeViaHost, readStatus, readTargetReview } from './cannlab-client.ts'
 import { setupWorkbench } from './workbench-setup.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** CANNESS settings card copy. */
     'settings.canness': CannessSettingsLocaleKey

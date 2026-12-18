@@ -30,7 +30,7 @@ fingerprint and a remote report instead of logs scattered across one-off scripts
 
 | Where | What |
 |---|---|
-| Local | Node.js ≥ 24.9, pnpm 11, dsh 0.2.x |
+| Local | Node.js 24.22.3+ (or 26.13.1+), pnpm 11, dsh 0.3.x |
 | Target NPU | Linux Ascend environment with Bash, Python 3, `tar`, `base64`, and a CANN install providing `bisheng` and `msprof` |
 | Optional | A CANNLab cloud environment (browser authorization plus the official Dev Space forwarding helper for a local SSH tunnel) |
 

@@ -513,17 +513,21 @@ test('binding drift and cancellation upload nothing, and resume retries the same
   expect(loadState(join(cancelDir, '.canness', 'state.json')).validIterations).toBe(2)
 })
 
-test('startup health names a missing bundle and accepts the 0.2 host range', () => {
-  expect(peerSatisfies('0.2.1-rc.3', '>=0.2.1-rc.3 <0.3.0')).toBe(true)
-  expect(peerSatisfies('0.2.2-rc.2', '>=0.2.1-rc.3 <0.3.0')).toBe(true)
-  expect(peerSatisfies('0.2.1-rc.2', '>=0.2.1-rc.3 <0.3.0')).toBe(false)
-  expect(peerSatisfies('0.3.0', '>=0.2.1-rc.3 <0.3.0')).toBe(false)
+test('startup health names a missing bundle and accepts the 0.3 host range', () => {
+  expect(peerSatisfies('0.3.0-rc.3', '^0.3.0-rc.3')).toBe(true)
+  expect(peerSatisfies('0.3.0-rc.4', '^0.3.0-rc.3')).toBe(true)
+  expect(peerSatisfies('0.3.0', '^0.3.0-rc.3')).toBe(true)
+  expect(peerSatisfies('0.4.0-rc.1', '^0.3.0-rc.3')).toBe(false)
+  expect(peerSatisfies('4.2.1', '~4.2.1')).toBe(true)
+  expect(peerSatisfies('4.3.0', '~4.2.1')).toBe(false)
+  expect(peerSatisfies('0.3.0-rc.3', '>=0.3.0-rc.3 <0.4.0')).toBe(true)
+  expect(peerSatisfies('0.4.0', '>=0.3.0-rc.3 <0.4.0')).toBe(false)
   expect(peerSatisfies('4.0.5', '4.0.5')).toBe(true)
   const root = workspaceDir('canness-v1-health-')
   const lib = join(root, 'lib')
   mkdirSync(lib)
   writeFileSync(join(root, 'package.json'), JSON.stringify({
-    peerDependencies: { '@deepseek-ai/dsh-tools': '>=0.2.1-rc.3 <0.3.0' },
+    peerDependencies: { '@deepseek-ai/dsh-tools': '^0.3.0-rc.3' },
   }))
   for (const file of ['index.js', 'knowledge.js', 'generator.js', 'loop.js', 'remote-api.js']) {
     writeFileSync(join(lib, file), '')
