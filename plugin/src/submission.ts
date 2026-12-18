@@ -1,4 +1,4 @@
-﻿import { spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -20,6 +20,13 @@ const DTYPES: Record<string, string> = {
 
 function publicIdentifier(value: string): boolean {
   return /^[a-zA-Z][a-zA-Z0-9_]*$/.test(value) && !PYTHON_RESERVED.has(value)
+}
+
+/** Prefer the bundled Windows bsdtar; a GNU tar earlier on PATH cannot write `-a` zip archives. */
+function windowsTar(): string {
+  const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
+  const bundled = join(systemRoot, 'System32', 'tar.exe')
+  return existsSync(bundled) ? bundled : 'tar.exe'
 }
 
 function render(name: string, values: Record<string, string>, body = readFileSync(join(TEMPLATE, name), 'utf8')): string {
@@ -338,7 +345,7 @@ export function exportSubmission(workspace: string, generationId: string, spec: 
     // bsdtar is bundled with Windows. Common Unix zip installations use zip(1).
     const archivePath = join(staging, 'cannbench.zip')
     const archive = process.platform === 'win32'
-      ? spawnSync('tar.exe', ['-a', '-cf', archivePath, '-C', sourceDir, ...Object.keys(files)], { encoding: 'utf8' })
+      ? spawnSync(windowsTar(), ['-a', '-cf', archivePath, '-C', sourceDir, ...Object.keys(files)], { encoding: 'utf8' })
       : spawnSync('zip', ['-q', archivePath, ...Object.keys(files)], { cwd: sourceDir, encoding: 'utf8' })
     if (archive.status !== 0) throw new Error(`could not create CANNBench zip: ${archive.error?.message ?? archive.stderr.trim()}`)
     if (statSync(archivePath).size > MAX_ARCHIVE_BYTES) throw new Error('CANNBench zip exceeds 50 MB')
@@ -348,5 +355,4 @@ export function exportSubmission(workspace: string, generationId: string, spec: 
     throw error
   }
 }
-
 

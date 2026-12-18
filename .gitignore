@@ -12,6 +12,7 @@ plugin/lib/
 
 # Generated operator workspace: artifacts live in the session cwd itself
 .canness/
+clips/
 operators/
 packages/
 submissions/

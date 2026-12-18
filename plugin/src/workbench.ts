@@ -39,12 +39,13 @@ interface WebServerLike {
   register(route: {
     kind: 'exact' | 'prefix'
     path: string
-    handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>
+    auth?: 'required'
+    handler: (req: IncomingMessage, res: ServerResponse, peer?: PeerLike) => void | Promise<void>
   }): () => void
 }
 
-interface ConnectionLike {
-  requestRejection(request: { readonly headers: IncomingMessage['headers'] }): 401 | 403 | undefined
+interface PeerLike {
+  readonly principal: { readonly kind: string }
 }
 
 interface NativeWorkspace {
@@ -207,11 +208,9 @@ export function apply(ctx: Context): void {
   )
 
   const webServer = (): WebServerLike => Reflect.get(ctx, 'webServer') as WebServerLike
-  const rejected = (req: IncomingMessage, res: ServerResponse): boolean => {
-    const connection = ctx.get('connection') as ConnectionLike | undefined
-    const rejection = connection === undefined ? 401 : connection.requestRejection(req)
-    if (rejection === undefined) return false
-    res.statusCode = rejection
+  const denied = (res: ServerResponse, peer: PeerLike | undefined): boolean => {
+    if (peer?.principal.kind === 'owner') return false
+    res.statusCode = peer === undefined ? 401 : 403
     res.end()
     return true
   }
@@ -221,8 +220,9 @@ export function apply(ctx: Context): void {
     const offWorkbench = server.register({
       kind: 'exact',
       path: WORKBENCH_PATH,
-      handler: async (req, res) => {
-        if (rejected(req, res)) return
+      auth: 'required',
+      handler: async (req, res, peer) => {
+        if (denied(res, peer)) return
         if (req.method === 'GET') {
           try {
             sendJson(res, 200, await currentView(ctx, workbench))
@@ -298,8 +298,9 @@ export function apply(ctx: Context): void {
     const offPrompts = server.register({
       kind: 'exact',
       path: PROMPTS_PATH,
-      handler: async (req, res) => {
-        if (rejected(req, res)) return
+      auth: 'required',
+      handler: async (req, res, peer) => {
+        if (denied(res, peer)) return
         if (req.method === 'GET') {
           sendJson(res, 200, policy.view())
           return

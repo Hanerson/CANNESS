@@ -68,6 +68,16 @@ function compareVersions(left: Version, right: Version): number {
   return comparePre(left.pre, right.pre)
 }
 
+function caretUpperBound(bound: Version): Version {
+  if (bound.major > 0) return { major: bound.major + 1, minor: 0, patch: 0, pre: ['0'] }
+  if (bound.minor > 0) return { major: 0, minor: bound.minor + 1, patch: 0, pre: ['0'] }
+  return { major: 0, minor: 0, patch: bound.patch + 1, pre: ['0'] }
+}
+
+function tildeUpperBound(bound: Version): Version {
+  return { major: bound.major, minor: bound.minor + 1, patch: 0, pre: ['0'] }
+}
+
 /** True when `version` satisfies an exact version, a comparator chain, or one of their alternatives. */
 export function peerSatisfies(version: string, range: string): boolean {
   if (range.includes('||')) {
@@ -76,7 +86,15 @@ export function peerSatisfies(version: string, range: string): boolean {
   }
   const parsed = parseVersion(version)
   if (parsed === null) return false
-  const parts = range.trim().split(/\s+/u)
+  const trimmed = range.trim()
+  const shorthand = /^([\^~])v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/u.exec(trimmed)
+  if (shorthand !== null) {
+    const bound = parseVersion(shorthand[2] ?? '')
+    if (bound === null) return false
+    const upper = shorthand[1] === '^' ? caretUpperBound(bound) : tildeUpperBound(bound)
+    return compareVersions(parsed, bound) >= 0 && compareVersions(parsed, upper) < 0
+  }
+  const parts = trimmed.split(/\s+/u)
   if (parts.length === 1 && !/^(>=|<=|>|<|=)/u.test(parts[0] ?? '')) {
     const exact = parseVersion(parts[0] ?? '')
     return exact !== null && compareVersions(parsed, exact) === 0

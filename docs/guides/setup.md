@@ -2,7 +2,7 @@
 
 ## 本地环境
 
-项目使用 Node.js ≥ 24.9；CI 使用 Node.js 24 和 pnpm 11。插件清单声明 dsh `>=0.2.0 <0.3.0`，当前开发依赖对齐 `0.2.2-rc.2`。具体版本以[包声明](../../plugin/package.json)、[CI](../../.github/workflows/ci.yml)和[验收记录](../../tickets/TODO.md)为准。
+项目使用 Node.js 24.22.3+（或 26.13.1+）；CI 使用 Node.js 24 和 pnpm 11。插件清单声明 dsh `^0.3.0-rc.3`，当前开发依赖对齐 `0.3.0-rc.3`。具体版本以[包声明](../../plugin/package.json)、[CI](../../.github/workflows/ci.yml)和[验收记录](../../tickets/TODO.md)为准。
 
 在仓库根目录安装并构建插件：
 

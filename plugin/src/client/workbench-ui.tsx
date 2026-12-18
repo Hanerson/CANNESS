@@ -2,15 +2,17 @@
 
 import { useEffect, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import cannessWordmark from './assets/canness-wordmark.png'
 import type { WorkbenchFace } from './workbench-contract.ts'
-import type { WorkbenchSessionRow, WorkbenchUiState, WorkbenchWorkspaceRow } from './workbench-client.ts'
-import type { PromptTemplateView, PromptTemplatesView } from '../workbench/types.js'
+import type { WorkbenchSessionRow, WorkbenchUiState } from './workbench-client.ts'
+import type { PromptTemplateView } from '../workbench/types.js'
+import { Dropdown } from './dropdown.tsx'
+import { ConfirmAction, Feedback, Modal, Toast } from './feedback.tsx'
 import {
-  CannessMark, IconArrowRight, IconBack, IconChat, IconCheck, IconEdit, IconFolder, IconHistory, IconHome,
+  CannessMark, IconBack, IconChat, IconCheck, IconEdit, IconFolder, IconHistory, IconHome,
   IconLibrary, IconPanelLeft, IconPlus, IconSend, IconServer, IconSliders, IconTasks, IconTrash,
 } from './workbench-icons.tsx'
 import type { WorkbenchLocaleKey } from './workbench-locales.ts'
@@ -33,7 +35,6 @@ interface FlatTask extends WorkbenchSessionRow {
 function flattenTasks(state: WorkbenchUiState): FlatTask[] {
   return state.workspaces
     .flatMap(workspace => workspace.sessions
-      .filter(session => !session.blank)
       .map(session => ({
         ...session,
         workspaceId: workspace.workspaceId,
@@ -50,46 +51,30 @@ function formatWhen(updatedAt: number): string {
   return date.toLocaleString([], { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 }
 
-function noticeClass(error: string): string {
-  return error.length > 0 ? 'cnw-alert cnw-alert-error' : 'cnw-alert cnw-alert-notice'
-}
-
-function templateOptions(view: PromptTemplatesView | null, labels: { base: string }): ReactElement[] {
-  const baseOption = <option key="base" value="base">{labels.base}</option>
-  if (view === null) return [baseOption]
-  return [
-    baseOption,
-    ...view.templates.map((item: PromptTemplateView) => (
-      <option key={item.id} value={item.id}>{item.name}</option>
-    )),
-  ]
-}
-
-function TaskRow({ task, t, onOpen }: { task: FlatTask; t: Translate; onOpen: () => void }): ReactElement {
+function TaskRow({ task, t, actions, busy, compact = false, current = false }: {
+  task: FlatTask; t: Translate; actions: WorkbenchFace['actions']; busy: boolean; compact?: boolean; current?: boolean
+}): ReactElement {
   return (
-    <button type="button" className="cnw-task-row" title={task.title} onClick={onOpen}>
-      <span className={`cnw-task-dot ${task.running ? 'is-running' : ''}`} aria-hidden="true" />
+    <div className="cnw-session" data-current={current}>
+    <button type="button" className="cnw-task-row" title={`${task.workspaceTitle} · ${task.title}`}
+      aria-current={current || undefined} onClick={() => { actions.openSession(task.sessionId) }}>
+      {compact && !task.running ? <IconChat size={15} /> : <span className={`cnw-task-dot ${task.running ? 'is-running' : ''}`} aria-hidden="true" />}
       <span className="cnw-task-main">
         <span className="cnw-task-title">{task.title}</span>
-        <span className="cnw-task-meta">
+        {!compact && <span className="cnw-task-meta">
           {task.workspaceTitle}
           {formatWhen(task.updatedAt).length > 0 ? ` · ${formatWhen(task.updatedAt)}` : ''}
-        </span>
+        </span>}
       </span>
-      <span className={`cnw-status-badge ${task.running ? 'cnw-status-running' : 'cnw-status-completed'}`}>
+      {!compact && <span className={`cnw-status-badge ${task.running ? 'cnw-status-running' : 'cnw-status-completed'}`}>
         {task.running ? t('statusRunning') : t('statusCompleted')}
-      </span>
-      <IconArrowRight size={16} />
+      </span>}
     </button>
-  )
-}
-
-function StatCard({ label, value, icon }: { label: string; value: number; icon: ReactElement }): ReactElement {
-  return (
-    <div className="cnw-stat-card">
-      <div className="cnw-stat-label">{label}</div>
-      <div className="cnw-stat-value">{value}</div>
-      <div className="cnw-stat-icon" aria-hidden="true">{icon}</div>
+    {!task.running && <ConfirmAction className="cnw-icon-button cnw-remove" busy={busy}
+      title={t('removeSession')} label={t('removeSession')} cancel={t('cancel')}
+      description={`${task.workspaceTitle} · ${task.title}\n${t('confirmArchive')}`} run={() => actions.deleteSession(task.sessionId)}>
+      <IconTrash size={15} />
+    </ConfirmAction>}
     </div>
   )
 }
@@ -217,13 +202,13 @@ export function CannessSidebar(props: PropsRuntime<'sidebar'> & BaseProps): Reac
           )
         })}
       </nav>
-      <div className="cnw-sidebar-spacer" />
-      {(state.error.length > 0 || state.notice.length > 0) && (
-        <div className={`cnw-sidebar-message ${state.error.length > 0 ? 'cnw-error' : 'cnw-notice'}`}
-          role={state.error.length > 0 ? 'alert' : 'status'}>
-          {state.error.length > 0 ? state.error : state.notice}
-        </div>
-      )}
+      <nav className="cnw-sessions" aria-label={t('sessions')}>
+        <h2>{t('sessions')}</h2>
+        {flattenTasks(state).map(task => (
+          <TaskRow key={task.sessionId} task={task} t={t} actions={actions} busy={busy} compact
+            current={activePanel == null && state.activeSessionId === task.sessionId} />
+        ))}
+      </nav>
       <div className="cnw-sidebar-foot">
         <button type="button" className="cnw-nav-row" onClick={actions.exitToNative}>
           <IconBack size={16} />
@@ -234,7 +219,7 @@ export function CannessSidebar(props: PropsRuntime<'sidebar'> & BaseProps): Reac
   )
 }
 
-/** Overview dashboard: task composer, quick actions, stats, and recent tasks. */
+/** Start a session in the selected workspace. */
 export function WorkbenchOverview(props: BaseProps): ReactElement {
   const { t, actions, useWorkbench, usePrompts } = props
   const state = useWorkbench(snapshot => snapshot)
@@ -242,10 +227,6 @@ export function WorkbenchOverview(props: BaseProps): ReactElement {
   const textarea = useRef<HTMLTextAreaElement>(null)
   const view = templates.view
   const busy = state.busy || state.adding
-  const tasks = flattenTasks(state)
-  const recent = tasks.slice(0, 5)
-  const runningCount = tasks.filter(task => task.running).length
-  const completedCount = tasks.length - runningCount
 
   useEffect(() => {
     if (state.composerFocus > 0) textarea.current?.focus()
@@ -254,99 +235,47 @@ export function WorkbenchOverview(props: BaseProps): ReactElement {
   const submit = async (): Promise<void> => {
     await actions.launch(state.composerText)
   }
-  const quickAction = (prompt: string): void => {
-    actions.setComposerText(prompt)
-    textarea.current?.focus()
-  }
 
   return (
-    <main className="cnw-page">
+    <main className="cnw-page cnw-home">
       <div className="cnw-overview">
-        <header className="cnw-overview-head">
-          <h1>{t('welcomeTitle')}</h1>
-          <p>{t('welcomeSubtitle')}</p>
-        </header>
-        {state.error.length > 0 && <div className={noticeClass(state.error)} role="alert">{state.error}</div>}
-        {state.notice.length > 0 && <div className={noticeClass('')} role="status">{state.notice}</div>}
-        {templates.error.length > 0 && <div className={noticeClass(templates.error)} role="alert">{templates.error}</div>}
+        <h1><img className="cnw-logo-word" src={cannessWordmark} alt={t('brand')} /></h1>
         {state.status === 'loading' && state.membership === null
           ? <div className="cnw-loading">{t('loading')}</div>
           : (
               <>
-                <section className="cnw-composer-card">
-                  <div className="cnw-composer-meta">
-                    <select className="cnw-select" aria-label={t('workspaces')} value={state.selectedWorkspaceId}
-                      disabled={state.workspaces.length === 0 || busy}
-                      onChange={(event) => { actions.selectWorkspace(event.target.value) }}>
-                      {state.workspaces.length === 0
-                        ? <option value="">{t('workspacePlaceholder')}</option>
-                        : state.workspaces.map(item => <option key={item.workspaceId} value={item.workspaceId}>{item.title}</option>)}
-                    </select>
-                    <button type="button" className="cnw-button cnw-button-small" disabled={state.adding}
-                      onClick={() => { void actions.addDirectory() }}>
-                      <IconPlus size={14} />
-                      {state.adding ? t('adding') : t('addWorkspace')}
-                    </button>
-                    <button type="button" className="cnw-link-button" disabled={state.adding}
-                      onClick={actions.openAddDialog}>
-                      {t('manualPath')}
-                    </button>
-                    <div className="cnw-spacer" />
-                    <select className="cnw-select" aria-label={t('templates')} value={view?.activeId ?? 'base'}
-                      disabled={templates.busy || view === null}
-                      onChange={(event) => { void actions.activateTemplate(event.target.value) }}>
-                      {templateOptions(view, { base: t('baseTemplate') })}
-                    </select>
-                  </div>
-                  <textarea ref={textarea} className="cnw-textarea cnw-composer-textarea"
+                <div className="cnw-context-bar">
+                  <Dropdown icon={<IconFolder size={17} />} label={t('workspaces')} value={state.selectedWorkspaceId}
+                    disabled={!state.workspaces.length || busy} onChange={actions.selectWorkspace}
+                    options={state.workspaces.length ? state.workspaces.map(item => ({ value: item.workspaceId, label: item.title }))
+                      : [{ value: '', label: t('workspacePlaceholder') }]} />
+                  <Dropdown icon={<IconSliders size={16} />} label={t('templates')} value={view?.activeId ?? 'base'}
+                    disabled={busy || templates.busy || !view} onChange={id => { void actions.activateTemplate(id) }}
+                    options={[{ value: 'base', label: t('baseTemplate') }, ...(view?.templates ?? []).map(item => ({ value: item.id, label: item.name }))]} />
+                </div>
+                <section className="cnw-composer">
+                  <textarea ref={textarea} rows={3} className="cnw-composer-textarea"
                     aria-label={t('promptPlaceholder')} value={state.composerText}
                     placeholder={t('promptPlaceholder')} disabled={state.busy}
+                    onKeyDown={event => {
+                      if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return
+                      event.preventDefault()
+                      if (!event.repeat && !busy && !templates.busy && state.selectedWorkspaceId) void submit()
+                    }}
                     onChange={(event) => { actions.setComposerText(event.target.value) }} />
                   <div className="cnw-composer-foot">
-                    <div className="cnw-quick-actions">
-                      <button type="button" className="cnw-quick-action" onClick={() => { quickAction(t('starterAddOperator')) }}>
-                        <IconPlus size={15} />
-                        {t('quickAddOperator')}
-                      </button>
-                      <button type="button" className="cnw-quick-action" onClick={() => { quickAction(t('starterOptimizeKernel')) }}>
-                        <IconSliders size={15} />
-                        {t('quickOptimizeKernel')}
-                      </button>
-                      <button type="button" className="cnw-quick-action" onClick={() => { quickAction(t('starterGenerateTest')) }}>
-                        <IconCheck size={15} />
-                        {t('quickGenerateTest')}
-                      </button>
-                      <button type="button" className="cnw-quick-action" onClick={() => { quickAction(t('starterRemoteEval')) }}>
-                        <IconServer size={15} />
-                        {t('quickRemoteEval')}
-                      </button>
-                    </div>
+                    <Dropdown className="cnw-add-dir" iconOnly icon={<IconPlus size={19} />} label={t('addWorkspace')}
+                      value="" disabled={busy} options={[{ value: 'browse', label: t('addWorkspace') }, { value: 'manual', label: t('manualPath') }]}
+                      onChange={id => { if (id === 'browse') void actions.addDirectory(); else actions.openAddDialog() }} />
+                    <Dropdown className="cnw-model" label={t('model')} disabled={busy} value={state.selectedModelId}
+                      onChange={actions.selectModel} options={[{ value: '', label: t('defaultModel') }, ...state.models.map(item => ({ value: item.id, label: item.label }))]} />
                     <button type="button" className="cnw-send-button" title={t('send')}
-                      aria-label={t('send')} disabled={busy || state.workspaces.length === 0}
+                      data-empty={!state.composerText.trim()}
+                      aria-label={t('send')} disabled={busy || templates.busy || !state.selectedWorkspaceId}
                       onClick={() => { void submit() }}>
                       <IconSend size={18} />
                     </button>
                   </div>
-                  <p className="cnw-hint" style={{ marginTop: 10 }}>
-                    {state.workspaces.length === 0 ? t('noWorkspaces') : t('startHint')}
-                  </p>
-                </section>
-                <section className="cnw-stats">
-                  <StatCard label={t('statsRecentTasks')} value={tasks.length} icon={<IconTasks size={18} />} />
-                  <StatCard label={t('statsRunning')} value={runningCount} icon={<IconSliders size={18} />} />
-                  <StatCard label={t('statsCompleted')} value={completedCount} icon={<IconCheck size={18} />} />
-                  <StatCard label={t('statsWorkspaces')} value={state.workspaces.length} icon={<IconFolder size={18} />} />
-                </section>
-                <section className="cnw-recent">
-                  <div className="cnw-section-head">
-                    <h2>{t('recentTasks')}</h2>
-                    <button type="button" className="cnw-link-button" onClick={actions.openTasks}>{t('viewAll')}</button>
-                  </div>
-                  {recent.length === 0
-                    ? <div className="cnw-empty-card">{t('noTasks')}</div>
-                    : <div className="cnw-task-list">{recent.map(task => (
-                        <TaskRow key={task.sessionId} task={task} t={t} onOpen={() => { actions.openSession(task.sessionId) }} />
-                      ))}</div>}
                 </section>
               </>
             )}
@@ -393,7 +322,7 @@ export function WorkbenchTasksPage(props: BaseProps): ReactElement {
         {filtered.length === 0
           ? <div className="cnw-empty-card">{empty}</div>
           : <div className="cnw-task-list cnw-task-list-page">{filtered.map(task => (
-              <TaskRow key={task.sessionId} task={task} t={t} onOpen={() => { actions.openSession(task.sessionId) }} />
+              <TaskRow key={task.sessionId} task={task} t={t} actions={actions} busy={state.busy || state.adding} />
             ))}</div>}
       </div>
     </main>
@@ -425,7 +354,7 @@ export function WorkbenchHistoryPage(props: BaseProps): ReactElement {
         {filtered.length === 0
           ? <div className="cnw-empty-card">{t('noHistoryTasks')}</div>
           : <div className="cnw-task-list cnw-task-list-page">{filtered.map(task => (
-              <TaskRow key={task.sessionId} task={task} t={t} onOpen={() => { actions.openSession(task.sessionId) }} />
+              <TaskRow key={task.sessionId} task={task} t={t} actions={actions} busy={state.busy || state.adding} />
             ))}</div>}
       </div>
     </main>
@@ -459,7 +388,6 @@ export function PromptTemplatesPage(props: BaseProps): ReactElement {
     setPrompt(template.prompt)
   }
   const remove = async (template: PromptTemplateView): Promise<void> => {
-    if (typeof window !== 'undefined' && !window.confirm(`${t('delete')} ${template.name}?`)) return
     const ok = await actions.removeTemplate(template.id)
     if (ok && editingId === template.id) reset()
   }
@@ -469,8 +397,6 @@ export function PromptTemplatesPage(props: BaseProps): ReactElement {
       <div className="cnw-panel-page">
         <h1 style={{ fontSize: 24, fontWeight: 600, margin: '0 0 6px' }}>{t('promptManagerTitle')}</h1>
         <p className="cnw-page-subtitle">{t('promptManagerSubtitle')}</p>
-        {state.error.length > 0 && <div className={noticeClass(state.error)} role="alert">{state.error}</div>}
-        {state.notice.length > 0 && <div className={noticeClass('')} role="status">{state.notice}</div>}
         {view === null
           ? <div className="cnw-loading">{t('templatesLoading')}</div>
           : (
@@ -492,7 +418,6 @@ export function PromptTemplatesPage(props: BaseProps): ReactElement {
                             <span className="cnw-template-card-title">{t(template.titleKey)}</span>
                             <span className="cnw-template-card-desc">{t(template.descKey)}</span>
                           </span>
-                          <IconArrowRight size={16} />
                         </button>
                       )
                     })}
@@ -545,11 +470,11 @@ export function PromptTemplatesPage(props: BaseProps): ReactElement {
                               <IconEdit size={13} />
                               {t('edit')}
                             </button>
-                            <button type="button" className="cnw-button cnw-button-small" disabled={busy}
-                              onClick={() => { void remove(template) }}>
+                            <ConfirmAction className="cnw-button cnw-button-small" busy={busy} run={() => remove(template)}
+                              label={t('delete')} title={t('deleteTemplate')} description={`${template.name}\n${t('confirmDeleteTemplate')}`} cancel={t('cancel')}>
                               <IconTrash size={13} />
                               {t('delete')}
-                            </button>
+                            </ConfirmAction>
                           </div>
                         </div>
                       ))}
@@ -595,6 +520,7 @@ export function PromptTemplatesPage(props: BaseProps): ReactElement {
 export function AddDirectoryDialog(props: BaseProps): ReactElement | null {
   const { t, actions, useWorkbench } = props
   const state = useWorkbench(snapshot => snapshot)
+  const templates = props.usePrompts(snapshot => snapshot)
   const [path, setPath] = useState('')
   const [localError, setLocalError] = useState('')
 
@@ -605,7 +531,13 @@ export function AddDirectoryDialog(props: BaseProps): ReactElement | null {
     }
   }, [state.addDialogOpen])
 
-  if (!state.addDialogOpen) return null
+  if (state.mode !== 'canness') return null
+  if (!state.addDialogOpen) return (
+    <div className="cnw-toasts">
+      <Toast error={state.error} notice={state.notice} closeLabel={t('dismiss')} />
+      <Toast error={templates.error} notice={templates.notice} closeLabel={t('dismiss')} />
+    </div>
+  )
   const busy = state.adding
   const message = localError.length > 0 ? localError : state.error
 
@@ -626,20 +558,16 @@ export function AddDirectoryDialog(props: BaseProps): ReactElement | null {
   }
 
   return (
-    <div className="cnw-modal-mask" onMouseDown={(event) => {
-      if (event.target === event.currentTarget) actions.closeAddDialog()
-    }}>
-      <div className="cnw-modal" role="dialog" aria-modal="true" aria-label={t('addDirectoryTitle')}>
-        <h2 className="cnw-modal-title">{t('addDirectoryTitle')}</h2>
+    <Modal title={t('addDirectoryTitle')} close={actions.closeAddDialog} busy={busy}>
         <p className="cnw-card-hint">{t('addDirectoryHint')}</p>
         <label className="cnw-field">
           <span className="cnw-field-label">{t('addDirectoryPath')}</span>
           <input className="cnw-input" autoFocus value={path} disabled={busy}
             placeholder={t('addDirectoryPathPlaceholder')}
             onChange={(event) => { setPath(event.target.value) }}
-            onKeyDown={(event) => { if (event.key === 'Enter') void submit() }} />
+            onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) void submit() }} />
         </label>
-        {message.length > 0 && <div className="cnw-alert cnw-alert-error" role="alert">{message}</div>}
+        {message.length > 0 && <Feedback kind="error">{message}</Feedback>}
         <div className="cnw-modal-actions">
           <button type="button" className="cnw-button" disabled={busy} onClick={() => { void choose() }}>
             {t('chooseFolder')}
@@ -653,8 +581,7 @@ export function AddDirectoryDialog(props: BaseProps): ReactElement | null {
             {t('addDirectoryConfirm')}
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   )
 }
 

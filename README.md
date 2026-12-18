@@ -29,7 +29,7 @@ CANNESS 是面向昇腾 CANN 算子开发的 [DeepSeek Harness](https://github.c
 
 | 位置 | 需要 |
 |---|---|
-| 本地 | Node.js ≥ 24.9、pnpm 11、dsh 0.2.x |
+| 本地 | Node.js 24.22.3+（或 26.13.1+）、pnpm 11、dsh 0.3.x |
 | 目标 NPU | Linux 昇腾环境，含 Bash、Python 3、`tar`、`base64`，以及带 `bisheng` 与 `msprof` 的 CANN |
 | 可选 | CANNLab 云端环境（浏览器授权 + 官方 Dev Space 转发 helper 建立本地 SSH 隧道） |
 

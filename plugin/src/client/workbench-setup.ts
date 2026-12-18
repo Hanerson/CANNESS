@@ -22,7 +22,7 @@ import { en, WORKBENCH_NS, zh } from './workbench-locales.ts'
  * registrations and client models follow the supplied plugin context lifetime.
  */
 export function setupWorkbench(ctx: ClientContext): void {
-  ctx.inject(['layout', 'uiWorkspace', 'workspaces', 'sessions', 'conversation'], (scoped) => {
+  ctx.inject(['layout', 'uiWorkspace', 'workspaces', 'sessions', 'conversation', 'remote.models', 'remote.session'], (scoped) => {
     const workbench = new WorkbenchClient(scoped)
     const prompts = new PromptClient()
     const face = createWorkbenchFace(workbench, prompts)

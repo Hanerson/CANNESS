@@ -4,7 +4,7 @@
 
 ## 1. 工作台与会话隔离
 
-- Host 新条目 `canness-workbench`（`plugin/src/workbench.ts`）保存 CANNESS 的 workspace/session 归属，并提供 `/canness/workbench` 与 `/canness/prompts` 路由。路由沿用 `connection.requestRejection` 的同源/认证检查。
+- Host 新条目 `canness-workbench`（`plugin/src/workbench.ts`）保存 CANNESS 的 workspace/session 归属，并提供 `/canness/workbench` 与 `/canness/prompts` 路由。路由使用 WebServer 的 `auth: 'required'` 策略，并只接受 owner Peer。
 - 客户端（`plugin/src/client/workbench-client.ts`）维护 `canness` / `native` 两种模式。CANESS 模式下用插件自己的 `sidebar` 槽位占位替换原生侧栏。侧栏包含品牌 logo、新任务按钮、**总览 / 工作台 / 模板库 / 服务器 / 历史记录**五个功能入口，以及底部“返回原生工作台”；工作目录在总览页的任务输入区选择或添加。
 - 总览页提供任务输入、四个快速动作（添加算子、优化 Kernel、生成测试、远端评测）、统计卡片和最近任务；工作台页按全部/运行中/已完成筛选 CANNESS 任务；历史记录页支持按标题、工作区和路径搜索；模板库页提供四个常用任务模板以及系统提示词基础模板/行为模板管理；服务器页复用原 CANNESS 配置卡。任务和历史记录均由 CANNESS 已登记会话和 DSH 原生运行状态实时生成，不使用模拟数据。
 - 侧栏品牌使用用户提供的 CANNESS 芯片标志与字标切分出的 `canness-mark.png` / `canness-wordmark.png`（位于 `plugin/src/client/assets/`，构建时内联为 data URL）。
@@ -86,4 +86,4 @@ Client：
 - 单向隔离：原生模式仍能看到 CANNESS 会话；若要求双向隐藏，需要接管原生侧栏浏览或给 DSH 增加会话过滤扩展点。
 - 基础提示词作用于已登记的 CANNESS 会话，不自动附加到这些会话派生的 subagent 会话。
 - 任务状态目前只区分运行中/已完成：DSH 会话摘要没有可用的独立失败字段，因此工作台不展示“失败”筛选。
-- 实现基于 DSH `0.2.2-rc.2` 的客户端槽位和服务；升级 DSH 后应重新验证 `sidebar`、`main`、`shell.overlay` 槽位与 `uiWorkspace` / `sessions` 服务。
+- 实现基于 DSH `0.3.0-rc.3` 的客户端槽位和服务；升级 DSH 后应重新验证 `sidebar`、`main`、`shell.overlay` 槽位与 `uiWorkspace` / `sessions` 服务。
