@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CANNESS — 昇腾 CANN 算子开发工作台 · Hanerson</title>
+<meta name="description" content="Hanerson 的开源项目 CANNESS。连接算子规格、昇腾 NPU 实测与 CANNBench 交付，让每一次优化都有据可查。">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="assets/icon.png">
+<header class="wrap">
+<a class="brand" href="./"><img src="assets/icon.png" alt="">CANNESS</a>
+<nav><a href="#flow">开发流程</a><a href="#about">关于项目</a><a href="https://github.com/Hanerson/CANNESS">GitHub ↗</a></nav>
+</header>
+<main>
+<section class="hero wrap">
+<div class="copy">
+<div class="micro author"><i></i> A PROJECT BY HANERSON</div>
+<h1>CANNESS</h1>
+<h2>让每一次优化，都有据可查。</h2>
+<p>面向昇腾 CANN 的算子开发工作台。<br>从规格定义到真机评测，再到 CANNBench 交付。</p>
+<div class="actions"><button id="play"><span class="play"></span>观看发布片 <small>00:36</small></button><a href="https://github.com/Hanerson/CANNESS#readme">阅读文档 ↗</a></div>
+</div>
+<figure aria-label="CANNESS 芯片分层示意">
+<div class="grid"></div>
+<div class="model">
+<div class="shadow"></div>
+<img src="assets/layer0.webp" alt="">
+<img src="assets/layer1.webp" alt="">
+<img src="assets/layer2.webp" alt="">
+</div>
+</figure>
+<div class="foot"><a href="#flow"><span>↓</span> 向下探索</a>
+<button id="toggle" aria-pressed="false"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg><span>合拢芯片</span></button></div>
+</section>
+<section id="flow"><div class="wrap">
+<div class="micro"><i></i> WORKFLOW</div>
+<h2>一个算子的开发流程</h2>
+<div class="rows">
+<details open><summary>定义规格</summary><p>明确输入输出张量、数据类型和性能目标，指定评测使用的昇腾硬件。</p></details>
+<details><summary>本地预检</summary><p>先核对测试包指纹，编译并比对参考实现，再检查 kernel 语法。预检不占用远端设备和评测预算。</p></details>
+<details><summary>真机评测</summary><p>通过 SSH 将测试包送到目标机，编译算子、校验精度，再用 msprof 采集性能数据。</p></details>
+<details><summary>按预算迭代</summary><p>根据实测反馈调整实现，限制有效迭代次数和编译重试次数，检测优化是否停滞。</p></details>
+<details><summary>追溯结果</summary><p>把源文件、测试包指纹和远端报告关联起来，回看每一轮结论对应的代码。</p></details>
+<details><summary>验收与交付</summary><p>在隔离环境中安装并逐例回归。导出前检查评分规则，生成 CANNBench 工程、ZIP 和来源记录。</p></details>
+</div></div></section>
+<section id="about" class="wrap">
+<div class="micro"><i></i> ABOUT THE PROJECT</div>
+<h2>为什么做 CANNESS？</h2>
+<p>一次优化快了多少？用的是哪版代码、哪个测试包、哪台设备？</p>
+<p>我想让这些问题在几个月后依然能被回答。于是，我把算子开发中分散的步骤接进 DeepSeek Harness，做成了 CANNESS。每一轮实测，都能沿着报告找回当时的实现。</p>
+<strong>Hanerson</strong>
+</section>
+</main>
+<footer class="wrap"><a href="./" class="brand"><img src="assets/icon.png" alt="">CANNESS</a><a href="https://github.com/Hanerson/CANNESS">GitHub ↗</a></footer>
+<dialog aria-label="CANNESS 发布片"><button id="close" aria-label="关闭视频">×</button><video controls playsinline preload="none" src="assets/film.mp4"></video></dialog>
+<script>
+const modal=document.querySelector('dialog'),film=document.querySelector('video')
+document.querySelector('#play').onclick=()=>{modal.showModal();film.play().catch(()=>{})}
+document.querySelector('#close').onclick=()=>modal.close()
+modal.onclick=e=>{if(e.target===modal)modal.close()}
+modal.onclose=()=>film.pause()
+document.querySelector('#toggle').onclick=function(){
+ const closed=document.querySelector('figure').classList.toggle('closed')
+ this.setAttribute('aria-pressed',closed)
+ this.querySelector('span').textContent=closed?'拆解芯片':'合拢芯片'
+}
+</script>
+</html>
