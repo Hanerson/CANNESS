@@ -2,12 +2,13 @@ import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-llm/types'
 import { enhancementBlock, ownsSession, policyServiceName, shouldSteer, type PolicyConfig, type TaskState } from './policy.js'
 import { readPersistedState, saveState } from './state-file.js'
 import { resolveWorkspace, statePath } from './workspace.js'
 import { acquireWorkspace, workspaceOfStatePath } from './workspace-lock.js'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'canness-loop': { kind: 'canness-loop'; form: 'notice'; summary: string }
   }

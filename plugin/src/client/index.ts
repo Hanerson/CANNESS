@@ -31,7 +31,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 const NS = 'settings.canness'
 
 /** Required services (cordis fiber inject). */
-export const inject = ['slots', 'locale', 'remote', 'remote.credentials', 'configForms']
+export const inject = ['slots', 'locale', 'remote', 'remote:credentials', 'configForms']
 
 /** Mount the CANNESS server-config panel and the workbench UI. */
 export function apply(ctx: ClientContext): void {

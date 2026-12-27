@@ -32,7 +32,7 @@
 2. 调用客户端 `workspaces.create({ path })` 注册或复用原生 DSH workspace；
 3. 向 Host 发送 `POST /canness/workbench` 的 `register-workspace`；
 4. Host 用 `workspaceController` 校验 workspace 确实存在后写入归属；客户端刷新目录列表并立即把新目录设为当前工作目录；
-5. 后续“新会话”调用 `sessions.create({ workspaceId })`，Host 用 `sessionQuery.observeSession()` 核对会话 `cwd` 与 workspace 路径一致后再登记 `register-session`。
+5. 后续“新会话”调用 `sessions.create({ workspaceId })`，Host 用 `sessionQuery.observeSession()` 确认会话存在，并按 DSH 工作区原生的 `sessionIds` 归属核对后再登记 `register-session`；DSH 0.4 起不再以会话 `cwd` 是否等于工作区主目录判断归属。
 
 目录选择器不可用时（例如无原生选择器的部署），总览页提供“手动输入路径”：弹窗中可输入绝对路径，也可再次调用“选择文件夹”。失败信息在弹窗内显示，不会留下半条归属记录。移除 CANNESS 工作目录只删除归属，不删除原生 workspace 或会话。
 
@@ -86,4 +86,4 @@ Client：
 - 单向隔离：原生模式仍能看到 CANNESS 会话；若要求双向隐藏，需要接管原生侧栏浏览或给 DSH 增加会话过滤扩展点。
 - 基础提示词作用于已登记的 CANNESS 会话，不自动附加到这些会话派生的 subagent 会话。
 - 任务状态目前只区分运行中/已完成：DSH 会话摘要没有可用的独立失败字段，因此工作台不展示“失败”筛选。
-- 实现基于 DSH `0.3.0-rc.3` 的客户端槽位和服务；升级 DSH 后应重新验证 `sidebar`、`main`、`shell.overlay` 槽位与 `uiWorkspace` / `sessions` 服务。
+- 实现基于 DSH `0.4.0-rc.1` 的客户端槽位和服务；升级 DSH 后应重新验证 `sidebar`、`main`、`shell.overlay` 槽位与 `uiWorkspace` / `sessions` 服务。

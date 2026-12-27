@@ -1,10 +1,10 @@
 # dsh-canness
 
-The [CANNESS](../README.en.md) 1.1.0 plugin package for DeepSeek Harness. It provides operator generation, local packaging and checks, remote Ascend NPU evaluation, and CANNBench export.
+The [CANNESS](../README.en.md) 1.1.0 plugin package for DeepSeek Harness 0.4.x (current compatibility target: 0.4.0-rc.1). It provides operator generation, local packaging and checks, remote Ascend NPU evaluation, and CANNBench export.
 
 ## Build and load
 
-Run these commands from this package directory. Node.js ≥ 24.9 and pnpm 11 are used for development.
+Run these commands from this package directory. Node.js 24.22.3+ (or 26.13.1+) and pnpm 11 are used for development.
 
 ```bash
 pnpm install --frozen-lockfile

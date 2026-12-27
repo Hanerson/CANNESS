@@ -7,7 +7,7 @@ const root = path.dirname(fileURLToPath(import.meta.url))
 const emptyCssStub = path.resolve(root, 'tests/stubs/empty.css.js')
 const clientStoreStub = path.resolve(root, 'tests/stubs/client-store.js')
 const HOST_STUB_ID = '\0canness-host-stub'
-// v0.3 publishes these as dynamic browser plugins; Node tests consume their sources.
+// DSH publishes these as dynamic browser plugins; Node tests consume their sources.
 const primitivesSource = path.resolve(root, 'node_modules/@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts')
 const slotsSource = path.resolve(root, 'node_modules/@deepseek-ai/dsh-client-ui-slots/src/client/index.ts')
 
@@ -27,6 +27,7 @@ const HOST_PACKAGE_IDS = [
   'mdast-util-from-markdown',
   'mdast-util-gfm',
   'mdast-util-math',
+  'mdast-util-to-markdown',
   'micromark-core-commonmark',
   'micromark-util-character',
   'micromark-util-classify-character',

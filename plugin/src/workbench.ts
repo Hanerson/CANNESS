@@ -9,8 +9,7 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { realpathSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 // Type-only: Context.agents and the agent lifecycle events.
 import type {} from '@deepseek-ai/dsh-agent'
@@ -65,8 +64,7 @@ interface WorkspaceControllerLike {
 }
 
 interface SessionObservationLike extends Disposable {
-  readonly header: { readonly id: string; readonly cwd?: string }
-  readonly projections?: { readonly values?: { readonly workingDirectory?: string } } | undefined
+  readonly header: { readonly id: string }
 }
 
 interface SessionQueryLike {
@@ -75,17 +73,7 @@ interface SessionQueryLike {
 
 interface HostAdapter {
   listWorkspaces(): Promise<readonly NativeWorkspace[]>
-  readSession(sessionId: string): Promise<{ sessionId: string; cwd: string } | undefined>
-}
-
-function pathKey(value: string): string {
-  let canonical = resolve(value)
-  try {
-    canonical = realpathSync(canonical)
-  } catch {
-    // A removed directory still gets a stable comparison key.
-  }
-  return process.platform === 'win32' ? canonical.toLowerCase() : canonical
+  sessionExists(sessionId: string): Promise<boolean>
 }
 
 /** Resolve the native workspace/session services for one request. */
@@ -108,21 +96,19 @@ function hostAdapter(ctx: Context): HostAdapter {
     }
   }
 
-  const readSession = async (sessionId: string): Promise<{ sessionId: string; cwd: string } | undefined> => {
+  const sessionExists = async (sessionId: string): Promise<boolean> => {
     let observation: SessionObservationLike | undefined
     try {
       observation = await query.observeSession(sessionId)
-      const cwd = observation.projections?.values?.workingDirectory ?? observation.header.cwd
-      if (typeof cwd !== 'string' || cwd.length === 0 || observation.header.id !== sessionId) return undefined
-      return { sessionId, cwd }
+      return observation.header.id === sessionId
     } catch {
-      return undefined
+      return false
     } finally {
       observation?.[Symbol.dispose]?.()
     }
   }
 
-  return { listWorkspaces, readSession }
+  return { listWorkspaces, sessionExists }
 }
 
 function sendJson(res: ServerResponse, status: number, payload: unknown): void {
@@ -270,12 +256,13 @@ export function apply(ctx: Context): void {
             if (workspace === undefined) {
               throw new WorkbenchError('unknown-workspace', 'DSH 中不存在该工作区。', 404)
             }
-            const session = await adapter.readSession(sessionId)
-            if (session === undefined) {
+            if (!(await adapter.sessionExists(sessionId))) {
               throw new WorkbenchError('unknown-session', 'DSH 中不存在该会话。', 404)
             }
-            if (pathKey(session.cwd) !== pathKey(workspace.path)) {
-              throw new WorkbenchError('session-workspace-mismatch', '该会话的工作目录不属于所选工作区。', 409)
+            // Since DSH v0.4 a Workspace owns its member Sessions by id, independently of
+            // their working directory. Use that native relation rather than comparing cwd.
+            if (!workspace.sessionIds.includes(sessionId)) {
+              throw new WorkbenchError('session-workspace-mismatch', '该会话不属于所选 DSH 工作区。', 409)
             }
             workbench.recordSession(workspaceId, sessionId)
           } else if (action === 'remove-workspace') {

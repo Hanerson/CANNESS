@@ -28,6 +28,13 @@ const OWNER = { principal: { kind: 'owner' } } as const
 
 const cleanups: Array<() => Promise<void>> = []
 
+type NativeWorkspaceFixture = {
+  workspaceId: string
+  path: string
+  title: string
+  sessionIds: string[]
+}
+
 afterEach(async () => {
   while (cleanups.length > 0) await cleanups.pop()?.()
 })
@@ -36,14 +43,13 @@ function workspacePath(name: string): string {
   return join(tmpdir(), `canness-workbench-${name}`)
 }
 
-function fakeCtx(): { ctx: Context; routes: Route[] } {
+function fakeCtx(native: NativeWorkspaceFixture[] = [
+  { workspaceId: 'w1', path: workspacePath('a'), title: '工作区 A', sessionIds: ['s1'] },
+  { workspaceId: 'w2', path: workspacePath('b'), title: '工作区 B', sessionIds: ['s2'] },
+]): { ctx: Context; routes: Route[] } {
   const routes: Route[] = []
   const workspaceA = workspacePath('a')
   const workspaceB = workspacePath('b')
-  const native = [
-    { workspaceId: 'w1', path: workspaceA, title: '工作区 A', sessionIds: ['s1'] },
-    { workspaceId: 'w2', path: workspaceB, title: '工作区 B', sessionIds: ['s2'] },
-  ]
   const cwds = new Map([['s1', workspaceA], ['s2', workspaceB]])
   const webServer = {
     register(route: Route) {
@@ -65,7 +71,6 @@ function fakeCtx(): { ctx: Context; routes: Route[] } {
       if (cwd === undefined) throw new Error('unknown session')
       return {
         header: { id: sessionId, cwd },
-        projections: undefined,
         [Symbol.dispose]: () => {},
       }
     },
@@ -86,9 +91,9 @@ function fakeCtx(): { ctx: Context; routes: Route[] } {
   return { ctx: ctx as unknown as Context, routes }
 }
 
-async function serve(): Promise<Composition> {
+async function serve(native?: NativeWorkspaceFixture[]): Promise<Composition> {
   process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'canness-workbench-home-'))
-  const { ctx, routes } = fakeCtx()
+  const { ctx, routes } = fakeCtx(native)
   apply(ctx)
   const requests: Composition['requests'] = []
   const server = createServer((req, res) => {
@@ -144,7 +149,7 @@ describe('CANNESS workbench Host routes', () => {
     expect(repeated.status).toBe(200)
     expect(repeated.value.sessions).toHaveLength(1)
 
-    // A session whose cwd is another workspace is refused.
+    // A session owned by another native workspace is refused.
     const mismatch = await postJson(base, WORKBENCH_PATH, { action: 'register-session', workspaceId: 'w1', sessionId: 's2' })
     expect(mismatch.status).toBe(409)
     expect(mismatch.value.error).toBe('session-workspace-mismatch')
@@ -153,6 +158,19 @@ describe('CANNESS workbench Host routes', () => {
     const unknown = await postJson(base, WORKBENCH_PATH, { action: 'register-session', workspaceId: 'w1', sessionId: 'missing' })
     expect(unknown.status).toBe(404)
     expect(unknown.value.error).toBe('unknown-session')
+  })
+
+  it('uses native workspace membership instead of requiring the session cwd to match the main directory', async () => {
+    const { base } = await serve([
+      { workspaceId: 'w1', path: workspacePath('new-main'), title: '工作区 A', sessionIds: ['s1'] },
+    ])
+
+    expect((await postJson(base, WORKBENCH_PATH, { action: 'register-workspace', workspaceId: 'w1' })).status).toBe(200)
+    const registered = await postJson(base, WORKBENCH_PATH, {
+      action: 'register-session', workspaceId: 'w1', sessionId: 's1',
+    })
+    expect(registered.status).toBe(200)
+    expect(registered.value.sessions).toEqual([{ sessionId: 's1', workspaceId: 'w1' }])
   })
 
   it('rejects base mutations through the route while allowing custom templates and switching', async () => {

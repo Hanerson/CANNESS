@@ -6,7 +6,7 @@ test('package declares the dsh bundle and four entries', () => {
   expect(pkg.name).toBe('dsh-canness')
   expect(pkg.type).toBe('module')
   expect(pkg.engines.node).toBe('^24.22.3 || >=26.13.1')
-  expect(pkg.engines.dsh).toBe('^0.3.0-rc.3')
+  expect(pkg.engines.dsh).toBe('^0.4.0-rc.1')
   expect(pkg.dsh.bundle.patch).toBe('./cordis.patch.yml')
   expect(pkg.exports['.']).toBe('./lib/index.js')
   expect(pkg.exports['./knowledge']).toBe('./lib/knowledge.js')

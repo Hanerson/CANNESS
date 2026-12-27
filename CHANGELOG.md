@@ -6,6 +6,7 @@
 
 ### 变更
 
+- 插件兼容目标升级到官方 DSH `0.4.0-rc.1`：`engines.dsh` 改为 `^0.4.0-rc.1`，peer 与开发依赖对齐 DSH `0.4.0-rc.1`、Cordis `4.3.0`、Schemastery `3.21.0`；Cordis 关联服务键改用 `:`，LLM 消息来源声明迁移到 `/types`，工作台会话登记改用 v0.4 的原生工作区 `sessionIds` 归属，并为 v0.4 客户端包补齐测试桩。
 - 支持 DSH `0.3.0-rc.3`：`engines.dsh` 改为 `^0.3.0-rc.3`，peer 与开发依赖对齐 Cordis `4.2.1`、DSH `0.3.0-rc.3`、Schemastery `3.20.1` 与 React 19；客户端改用包的 `/client` 入口。Node.js 要求对齐 DSH 的 `^24.22.3 || >=26.13.1`。
 - Web 路由改用 DSH 的 WebServer 认证策略（`auth: 'required'`），并只接受 owner Peer；移除对已删除的 `connection.requestRejection` 调用。
 - 启动健康检查支持 `^` 与 `~` 版本范围。
