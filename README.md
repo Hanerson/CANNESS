@@ -1,11 +1,11 @@
 # CANNESS
 
-[English](README.en.md) · [文档索引](docs/README.md) · [下载 v1.1.0](https://github.com/Hanerson/CANNESS/releases/tag/v1.1.0) · [更新日志](CHANGELOG.md) · [1.1.0 升级说明](docs/contracts/1.1.0-migration.md)
+[English](README.en.md) · [文档索引](docs/README.md) · [下载 v1.2.0-rc.1](https://github.com/Hanerson/CANNESS/releases/tag/v1.2.0-rc.1) · [更新日志](CHANGELOG.md) · [1.2.0 升级说明](docs/contracts/1.2.0-migration.md)
 
 ![CI](https://github.com/Hanerson/CANNESS/actions/workflows/ci.yml/badge.svg)
-![version](https://img.shields.io/badge/version-1.1.0-blue)
+![version](https://img.shields.io/badge/version-1.2.0--rc.1-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
-![node](https://img.shields.io/badge/node-%E2%89%A524.9-brightgreen)
+![node](https://img.shields.io/badge/node-%E2%89%A524.22.3-brightgreen)
 
 CANNESS 是面向昇腾 CANN 算子开发的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（dsh）插件。
 它把「算子规格 → kernel → 可复现测试包 → 远端 NPU 评测 → 预算内迭代 → CANNBench 提交」连成一条可审计的闭环：
@@ -37,10 +37,10 @@ CANNESS 是面向昇腾 CANN 算子开发的 [DeepSeek Harness](https://github.c
 
 ## 安装
 
-[GitHub Release](https://github.com/Hanerson/CANNESS/releases/tag/v1.1.0) 提供预构建插件包 `dsh-canness-1.1.0.tgz` 和 SHA-256 校验文件。下面的命令从同一版本的源码构建并加载插件。
+[GitHub Release](https://github.com/Hanerson/CANNESS/releases/tag/v1.2.0-rc.1) 提供预构建插件包 `dsh-canness-1.2.0-rc.1.tgz` 和 SHA-256 校验文件。下面的命令从同一版本的源码构建并加载插件。
 
 ```bash
-git clone --branch v1.1.0 https://github.com/Hanerson/CANNESS.git
+git clone --branch v1.2.0-rc.1 https://github.com/Hanerson/CANNESS.git
 cd CANNESS
 pnpm --dir plugin install --frozen-lockfile
 pnpm --dir plugin build
@@ -56,7 +56,7 @@ dsh --profile canness-web
 - **CANNLab**：在连接页完成浏览器授权，选择环境后由插件建立本地转发；主机密钥按托管转发方式处理。
 - **远端目录与设备**：设置 `inbox`、`outbox`、`device` 与 `deviceLock`。可见设备由远端容器或调度器分配，`device` 仅作兼容诊断编号，`deviceLock` 配置共享锁。临时目录会收到持久性提示，跨环境重启需改用持久路径。
 
-默认使用插件包内的知识库，自定义语料可在 profile 指定绝对路径。完整步骤见[安装与配置](docs/guides/setup.md)，从旧版本升级见[1.1.0 升级说明](docs/contracts/1.1.0-migration.md)。
+默认使用插件包内的知识库，自定义语料可在 profile 指定绝对路径。完整步骤见[安装与配置](docs/guides/setup.md)，从旧版本升级见[1.2.0 升级说明](docs/contracts/1.2.0-migration.md)。
 
 ## 工作流
 

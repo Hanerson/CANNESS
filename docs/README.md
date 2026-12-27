@@ -13,6 +13,7 @@
 
 ## 版本升级
 
+- [1.2.0 升级说明](contracts/1.2.0-migration.md)涵盖 DSH 0.4 宿主升级、Cordis 服务键、LLM 类型声明和工作区会话归属变化。
 - [1.1.0 升级说明](contracts/1.1.0-migration.md)涵盖工作台、远端设备可见性和交付工作流的升级。
 - [1.0.0 升级说明](contracts/1.0.0-migration.md)涵盖目标确认、评测恢复和启动诊断。
 - [0.6.0 升级说明](contracts/0.6.0-migration.md)记录工作区和配置迁移。

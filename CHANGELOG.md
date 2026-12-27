@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+## [1.2.0-rc.1] - 2026-12-27
+
+升级步骤见 [1.2.0 升级说明](docs/contracts/1.2.0-migration.md)。本候选版面向官方 DSH `0.4.0-rc.1`，不再支持 DSH 0.3.x。
+
 ### 变更
 
 - 插件兼容目标升级到官方 DSH `0.4.0-rc.1`：`engines.dsh` 改为 `^0.4.0-rc.1`，peer 与开发依赖对齐 DSH `0.4.0-rc.1`、Cordis `4.3.0`、Schemastery `3.21.0`；Cordis 关联服务键改用 `:`，LLM 消息来源声明迁移到 `/types`，工作台会话登记改用 v0.4 的原生工作区 `sessionIds` 归属，并为 v0.4 客户端包补齐测试桩。

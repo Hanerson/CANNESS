@@ -1,11 +1,11 @@
 # CANNESS
 
-[简体中文](README.md) · [Documentation](docs/README.md) · [Download v1.1.0](https://github.com/Hanerson/CANNESS/releases/tag/v1.1.0) · [Changelog](CHANGELOG.md) · [1.1.0 migration](docs/contracts/1.1.0-migration.md)
+[简体中文](README.md) · [Documentation](docs/README.md) · [Download v1.2.0-rc.1](https://github.com/Hanerson/CANNESS/releases/tag/v1.2.0-rc.1) · [Changelog](CHANGELOG.md) · [1.2.0 migration](docs/contracts/1.2.0-migration.md)
 
 ![CI](https://github.com/Hanerson/CANNESS/actions/workflows/ci.yml/badge.svg)
-![version](https://img.shields.io/badge/version-1.1.0-blue)
+![version](https://img.shields.io/badge/version-1.2.0--rc.1-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
-![node](https://img.shields.io/badge/node-%E2%89%A524.9-brightgreen)
+![node](https://img.shields.io/badge/node-%E2%89%A524.22.3-brightgreen)
 
 CANNESS is a [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (dsh) plugin for Ascend CANN operator
 development. It connects *operator specification → kernel → reproducible test package → remote NPU evaluation →
@@ -39,10 +39,10 @@ hardware evaluation needs a reachable SSH endpoint.
 
 ## Install
 
-The [GitHub Release](https://github.com/Hanerson/CANNESS/releases/tag/v1.1.0) includes the prebuilt `dsh-canness-1.1.0.tgz` and its SHA-256 checksum. The commands below build and load the plugin from the same tagged source.
+The [GitHub Release](https://github.com/Hanerson/CANNESS/releases/tag/v1.2.0-rc.1) includes the prebuilt `dsh-canness-1.2.0-rc.1.tgz` and its SHA-256 checksum. The commands below build and load the plugin from the same tagged source.
 
 ```bash
-git clone --branch v1.1.0 https://github.com/Hanerson/CANNESS.git
+git clone --branch v1.2.0-rc.1 https://github.com/Hanerson/CANNESS.git
 cd CANNESS
 pnpm --dir plugin install --frozen-lockfile
 pnpm --dir plugin build
@@ -65,7 +65,7 @@ Use your own absolute checkout path. Then enter the CANNESS workbench and open *
   restart.
 
 The bundled knowledge base is used by default; a custom corpus can be pointed at by absolute path in the profile. See the
-[setup guide](docs/guides/setup.md) and the [1.1.0 migration note](docs/contracts/1.1.0-migration.md) for upgrades.
+[setup guide](docs/guides/setup.md) and the [1.2.0 migration note](docs/contracts/1.2.0-migration.md) for upgrades.
 
 ## Workflow
 
