@@ -2,6 +2,16 @@
 
 工具由 dsh 会话调用。下面列出当前接口，详细返回字段以[生成工具](../../plugin/src/generator.ts)、[评测工具](../../plugin/src/eval.ts)和[知识检索工具](../../plugin/src/knowledge.ts)的 schema 为准。
 
+## 任务归属、完成与接管
+
+`task_ownership({ action, confirm?, reason?, expected_generation_id?, expected_state_revision?, remote_check? })` 管理当前工作区唯一任务的生命周期。这些操作不会删除报告、候选、源码或预算记录，也不会自动重跑评测。
+
+- `action: "status"` 是只读诊断。返回当前 `generationId`、算子名、`ownerSessionId`、`taskStatus`、`pendingStage`、`pendingSteer`、`lastSubmissionStatus`、预算/最佳结果、`stateRevision`、`ownershipHistory`、阻塞项与建议。它不创建状态、不认领任务、不清锁，也不写 `lastBlocked`。
+- `action: "complete"` 只由当前 owner 在取得用户明确确认后调用，必须传 `confirm: true`，建议填写 `reason`。评测通过、`targetMet`、预算耗尽或 `reset: true` 都不会自动释放任务。仍有待恢复远端阶段、待发续轮、未知的续轮投递、待处理提交验收、未通过的必需提交验收或未完成的审核工作流时，工具拒绝完成。完成后任务的 `ownerSessionId`、generation、计数和最佳结果保留，完整快照归档在 `.canness/generations/<generationId>/state.json`。任意会话随后可调用 `submit_spec` 创建新 generation；新任务归提交者，使用新预算，旧 generation 的归档不重置。完成后的旧任务不可再写入，原 owner 也只能新建任务。
+- `action: "takeover"` 用于原会话不可用、需要继续同一任务的场景。调用者先运行 `status`；在远端核实该 generation 没有仍在运行的编译或评测，并取得用户明确授权后，传 `confirm: true`、非空 `reason`、记录实际核实结果的 `remote_check`、状态中的 `expected_generation_id` 和 `expected_state_revision`。工具在独占工作区锁内核对 generation 与 revision，仅一个并发申请能成功。成功后 owner 改为当前调用者，generation、预算窗口、计数、最佳结果、报告、审核状态与待恢复阶段保持不变，追加带时间、原因、新旧归属和远端核实记录的 `ownershipHistory`。有待发续轮、未知的续轮投递或仍为 `pending` 的提交验收时拒绝接管。会话静默、超时或 SSH 断链本身不构成接管依据；工具不自动重复评测。旧 owner 随后的写入因归属校验失败，不会覆盖新状态。
+
+`remote_check` 是调用者对远端核实结果的审计记录，不是工具独立测得的进程状态。接管限制覆盖已完成顺序交接和授权恢复；同一工作区的并行独立任务与设备级租约仍属于[任务隔离 RFC](../design/08-task-isolation.md)，当前版本未启用。
+
 ## 评测诊断与续轮
 
 `run_evaluation` 根据报告按需返回 `diagnosis`。其中 `category` 表示问题类别，`skill` 是内置专项指引名称，`steps` 是本次建议。无需安装外部插件或额外调用工具。正常通过时省略诊断。原始评测报告和预算不因生成诊断而改变。

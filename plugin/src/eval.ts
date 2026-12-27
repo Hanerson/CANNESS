@@ -568,11 +568,9 @@ function serializeFormalEvaluations(
 ) {
   return async (args: unknown, exec?: ToolAgentContext): Promise<RunEvaluationValue> => {
     const workspace = resolveWorkspace(configuredWorkspace, exec)
-    if ((args as { compile_only?: boolean } | null)?.compile_only === true) {
-      return withDiagnosis(await evaluate(args, exec, workspace))
-    }
     // One writer per canonical workspace. A second host is refused before it
-    // can read a stale budget and start another formal attempt.
+    // can read a stale budget or execute a compile diagnostic during a handoff.
+    // Compile-only does not consume budget, but it is still remote work.
     const release = acquireWorkspace(workspace, 'exclusive')
     const key = statePath(workspace)
     const previous = pendingEvaluations.get(key)
@@ -1311,4 +1309,3 @@ export function apply(
     },
   }))
 }
-

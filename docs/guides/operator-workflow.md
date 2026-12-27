@@ -26,3 +26,4 @@
 - `ranking` 只比较同一基线和采样口径下存在运行记录、精度通过的正耗时候选。性能未达标的版本可作保底，不能直接作为已验收交付。
 - 用 `{"action":"recover","candidate_id":"从 candidates 选择的 ID"}` 校验并复制快照到独立目录，当前源码与预算保持不变。可用 `evidenceRoot` 定位历史记录。快照按 generation 保存在 `.canness/workflows/` 下，保留到手工清理为止。
 - `{"action":"disable","note":"回退原因"}` 关闭本代门禁并撤销当前审批。重新开启后须重新审查。该流程用于协作，不构成针对本地文件修改的安全隔离。
+- 交付完成后由原 owner 调用 `task_ownership({"action":"complete","confirm":true,"reason":"交付结论"})` 显式关闭任务。已启用的审核流程尚未达到 `done` 时拒绝完成；不能用手工完成绕过审核。完成后其他会话可在同一工作区提交新任务，历史候选和报告仍由原 generation 保留。原会话不可用时先读取 `task_ownership({"action":"status"})`，核实远端空闲并取得明确授权后按[工具参考](../reference/tools.md#任务归属完成与接管)接管同一任务；接管保持原预算和待恢复阶段，不自动评测。

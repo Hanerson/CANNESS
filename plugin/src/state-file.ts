@@ -6,7 +6,7 @@ import { parseReport, type EvalReport, type ResultStatus } from './report.js'
 import { acquireWorkspace, workspaceOfStatePath } from './workspace-lock.js'
 
 const STATUSES: readonly ResultStatus[] = ['pass', 'compile_fail', 'accuracy_fail', 'perf_fail', 'timeout', 'error']
-const COUNTERS = ['validIterations', 'compileRetries', 'timeouts', 'negativeStreak', 'infrastructureStreak', 'transportStreak', 'steerCount', 'lastSteerAt', 'forcedRunsAfterStop'] as const
+const COUNTERS = ['validIterations', 'compileRetries', 'timeouts', 'negativeStreak', 'infrastructureStreak', 'transportStreak', 'steerCount', 'lastSteerAt', 'forcedRunsAfterStop', 'stateRevision'] as const
 const NULLABLE_NUMBERS = ['bestKernelTimeUs', 'previousPassKernelTimeUs', 'lastPassKernelTimeUs', 'targetRelaxedUs'] as const
 const NULLABLE_STRINGS = ['generationId', 'ownerSessionId', 'packageHash', 'lastEvaluatedHash', 'lastResultsPath', 'comparisonBasis', 'budgetWindowStartedAt', 'steerReservationId'] as const
 const SOFT_STOPS: readonly StopReason[] = ['targetMet', 'stalled', 'converged']
@@ -111,6 +111,36 @@ export function readPersistedState(path: string): StateRead {
     if (heldStop !== null && (typeof heldStop !== 'string' || !SOFT_STOPS.includes(heldStop as StopReason))) {
       fail('heldStop is invalid')
     }
+    const taskStatus = Object.prototype.hasOwnProperty.call(raw, 'taskStatus') ? raw.taskStatus : base.taskStatus
+    if (taskStatus !== 'active' && taskStatus !== 'completed') fail('taskStatus is invalid')
+    let completion: TaskState['completion'] = null
+    if (Object.prototype.hasOwnProperty.call(raw, 'completion') && raw.completion !== null) {
+      const record = raw.completion
+      if (!isRecord(record) || typeof record.at !== 'string' || typeof record.by !== 'string' || typeof record.reason !== 'string') {
+        fail('completion is invalid')
+      }
+      completion = { at: record.at, by: record.by, reason: record.reason }
+    }
+    if (taskStatus === 'completed' && completion === null) fail('completed task is missing completion audit')
+    const historyRaw = Object.prototype.hasOwnProperty.call(raw, 'ownershipHistory') ? raw.ownershipHistory : []
+    if (!Array.isArray(historyRaw)) fail('ownershipHistory must be an array')
+    const ownershipHistory: NonNullable<TaskState['ownershipHistory']> = historyRaw.map(item => {
+      if (!isRecord(item) || (item.action !== 'completed' && item.action !== 'takeover')
+        || typeof item.at !== 'string' || typeof item.reason !== 'string'
+        || (item.generationId !== null && typeof item.generationId !== 'string')
+        || (item.from !== null && typeof item.from !== 'string')
+        || (item.to !== null && typeof item.to !== 'string')
+        || (item.by !== null && typeof item.by !== 'string')) fail('ownershipHistory entry is invalid')
+      if (item.remoteVerification !== undefined && typeof item.remoteVerification !== 'string') {
+        fail('ownershipHistory remoteVerification is invalid')
+      }
+      return {
+        at: item.at, action: item.action, generationId: item.generationId,
+        from: item.from, to: item.to, by: item.by, reason: item.reason,
+        ...(item.remoteVerification !== undefined ? { remoteVerification: item.remoteVerification } : {}),
+      }
+    })
+    const stateRevision = counter(raw, 'stateRevision', base.stateRevision ?? 0)
     let evaluationBinding: TaskState['evaluationBinding'] = null
     if (Object.prototype.hasOwnProperty.call(raw, 'evaluationBinding') && raw.evaluationBinding !== null) {
       const binding = raw.evaluationBinding
@@ -145,6 +175,10 @@ export function readPersistedState(path: string): StateRead {
       recentKernelTimeUs: recent,
       targetRelaxedUs: nullableNumber(raw, 'targetRelaxedUs', base.targetRelaxedUs ?? null),
       ownerSessionId: nullableString(raw, 'ownerSessionId', base.ownerSessionId ?? null),
+      taskStatus,
+      completion,
+      ownershipHistory,
+      stateRevision,
       pendingSteer,
       steerCount: counter(raw, 'steerCount', base.steerCount ?? 0),
       lastSteerAt: counter(raw, 'lastSteerAt', base.lastSteerAt ?? 0),

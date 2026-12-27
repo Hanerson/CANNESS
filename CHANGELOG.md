@@ -13,6 +13,8 @@
 ### 修复
 
 - Windows 导出优先调用系统自带 bsdtar，避免 PATH 中的 GNU tar 抢先处理导致 CANNBench ZIP 生成失败。
+- 修复旧会话归属永久阻止新任务的问题：新增 `task_ownership` 的只读诊断、原 owner 显式完成与授权接管；完成后新会话以新预算启动独立新任务，旧 generation 的报告、计数、最佳结果和审计仍可追溯。接管以工作区独占锁、generation 与 `stateRevision` 比较交换防止并发覆盖，保留原预算与待恢复阶段；所有写入工具在独占锁内校验归属。状态 schema 向后兼容缺少新增字段的历史文件。
+- 记录[同工作区任务隔离与设备互斥 RFC](docs/design/08-task-isolation.md)；多任务并行存储与设备租约仍待设计评审，不在本次修复中启用。
 
 ## [1.1.0] - 2026-12-17
 

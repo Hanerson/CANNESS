@@ -14,7 +14,7 @@ import { compareTargetPlatform, parseSpec } from './spec.js'
 import { loadState, saveState, writeStateJson } from './state-file.js'
 import { workflow, checkWorkflow, recordExport } from './workflow.js'
 import { dispatch, type Route } from './workflow-roles.js'
-import { assertTaskOwnership, claimTaskOwnership, taskSessionId } from './task-ownership.js'
+import { assertTaskOwnership, claimTaskOwnership, completeTask, inspectTaskOwnership, taskSessionId, takeoverTask } from './task-ownership.js'
 import { clearPendingTargetReview, setPendingTargetReview } from './target-review.js'
 import { automaticExportCompatibility, exportSubmission } from './submission.js'
 import { effectiveDevice } from './device.js'
@@ -86,7 +86,10 @@ export function apply(ctx: Context, config: Config): void {
       const release = acquireWorkspace(workspace)
       try {
       const path = statePath(workspace)
-      const prior = assertTaskOwnership(path, 'submit_spec', exec)
+      // submit_spec is the only write allowed against a completed task: it archives
+      // that history by starting a fresh generation owned by the caller.
+      const prior = assertTaskOwnership(path, 'submit_spec', exec, true)
+      const priorCompleted = prior.taskStatus === 'completed'
       const spec = parseSpec(args.spec)
       const previousPlatform = prior.spec?.operator_name === spec.operator_name ? prior.spec.target_platform : undefined
       const { confirmation, ...previousDeclaration } = previousPlatform ?? {}
@@ -126,7 +129,7 @@ export function apply(ctx: Context, config: Config): void {
       // The budget is per operator, not per generation id: resubmitting the same
       // operator must not hand the loop a fresh allowance, or the stop
       // conditions can never be reached (see issue 016).
-      const carriedOver = args.reset !== true
+      const carriedOver = !priorCompleted && args.reset !== true
         && prior.generationId !== null
         && prior.spec !== null
         && prior.spec.operator_name === spec.operator_name
@@ -177,14 +180,16 @@ export function apply(ctx: Context, config: Config): void {
               // A new generation stays owned by the session that started the
               // task; nothing is owed until it is evaluated.
               ownerSessionId: prior.ownerSessionId ?? null,
+              ownershipHistory: prior.ownershipHistory ?? [],
+              stateRevision: prior.stateRevision ?? 0,
             }
           : {},
-        ownerSessionId: prior.ownerSessionId ?? taskSessionId(exec),
+        ownerSessionId: priorCompleted ? taskSessionId(exec) : prior.ownerSessionId ?? taskSessionId(exec),
         budgetWindowStartedAt: carriedOver ? prior.budgetWindowStartedAt ?? new Date().toISOString() : new Date().toISOString(),
-        lastBlocked: prior.lastBlocked ?? null,
+        lastBlocked: priorCompleted ? null : prior.lastBlocked ?? null,
         generationId,
         spec,
-        requireSubmission: prior.spec?.operator_name === spec.operator_name && prior.requireSubmission === true,
+        requireSubmission: !priorCompleted && prior.spec?.operator_name === spec.operator_name && prior.requireSubmission === true,
         targetRelaxedUs: relaxedTargetFromUs,
         heldStop,
         evaluationBinding,
@@ -235,6 +240,8 @@ export function apply(ctx: Context, config: Config): void {
     },
     async execute(args, exec) {
       const workspace = resolveWorkspace(config.workspace, exec)
+      const release = acquireWorkspace(workspace)
+      try {
       const state = claimTaskOwnership(statePath(workspace), 'write_operator', exec)
       if (state.generationId == null || state.spec == null) throw new Error('submit_spec first')
       if ([args.kernel, args.host, args.api, args.plugin].every(body => body === undefined)) {
@@ -252,6 +259,7 @@ export function apply(ctx: Context, config: Config): void {
       }
       const operatorDir = writePartialOperator(workspace, state.generationId, files, origins)
       return { operatorDir }
+      } finally { release() }
     },
   }))
   ctx.tools.register(defineTool({
@@ -294,6 +302,8 @@ export function apply(ctx: Context, config: Config): void {
     },
     async execute(_args, exec) {
       const workspace = resolveWorkspace(config.workspace, exec)
+      const release = acquireWorkspace(workspace)
+      try {
       const path = statePath(workspace)
       const state = claimTaskOwnership(path, 'build_test_package', exec)
       if (state.generationId == null || state.spec == null) throw new Error('submit_spec first')
@@ -305,6 +315,7 @@ export function apply(ctx: Context, config: Config): void {
       const pendingStage = state.lastEvaluatedHash === hash && state.pendingStage == null ? null : 'run_evaluation'
       saveState(path, { ...state, packageHash: hash, pendingStage })
       return { packageDir, contract: contractFingerprint() }
+      } finally { release() }
     },
   }))
   ctx.tools.register(defineTool({
@@ -336,6 +347,8 @@ export function apply(ctx: Context, config: Config): void {
     },
     async execute(args, exec) {
       const workspace = resolveWorkspace(config.workspace, exec)
+      const release = acquireWorkspace(workspace)
+      try {
       const state = claimTaskOwnership(statePath(workspace), 'export_submission', exec)
       if (state.generationId == null || state.spec == null) throw new Error('submit_spec first')
       checkWorkflow(workspace, state, 'export')
@@ -344,6 +357,7 @@ export function apply(ctx: Context, config: Config): void {
       })
       recordExport(workspace, state, result.sourceDir)
       return result
+      } finally { release() }
     },
   }))
   ctx.tools.register(defineTool({
@@ -372,6 +386,8 @@ export function apply(ctx: Context, config: Config): void {
     },
     async execute(args, exec) {
       const workspace = resolveWorkspace(config.workspace, exec)
+      const release = acquireWorkspace(workspace)
+      try {
       const state = claimTaskOwnership(statePath(workspace), 'write_package_file', exec)
       if (state.generationId == null || state.spec == null) throw new Error('submit_spec first')
       const normalized = args.path.trim().replace(/\\/g, '/').replace(/^\.\//, '')
@@ -387,6 +403,7 @@ export function apply(ctx: Context, config: Config): void {
         writeFileSync(destination, body)
       }
       return { path: destinations[0]!, bytes: Buffer.byteLength(body) }
+      } finally { release() }
     },
   }))
   ctx.tools.register(defineTool({
@@ -434,6 +451,8 @@ export function apply(ctx: Context, config: Config): void {
     },
     async execute(args, exec) {
       const workspace = resolveWorkspace(config.workspace, exec)
+      const release = acquireWorkspace(workspace)
+      try {
       const path = statePath(workspace)
       const state = claimTaskOwnership(path, 'repair_package', exec)
       if (state.generationId == null) throw new Error('submit_spec first')
@@ -448,6 +467,7 @@ export function apply(ctx: Context, config: Config): void {
         return { ...result, note: 'Changed the evaluation build script. Use export_submission with build_script to override the CANNBench export build.' }
       }
       return result
+      } finally { release() }
     },
   }))
   ctx.tools.register(defineTool({
@@ -475,6 +495,47 @@ export function apply(ctx: Context, config: Config): void {
         }
         if (config.verifierModel && args.action === 'review') throw new Error('Use verify with the configured verifier')
         return JSON.parse(JSON.stringify(workflow(workspace, state, args.action, args.note, args.candidate_id, !!config.verifierModel)))
+      } finally { release() }
+    },
+  }))
+  ctx.tools.register(defineTool({
+    name: 'task_ownership',
+    description: [
+      'Inspect or hand off the workspace task without deleting its history or resetting its budget.',
+      'action=status is read-only: it reports the owner, generation, pending stages, blockers and safe next steps.',
+      'action=complete is only for the recorded owner after explicit user confirmation (confirm=true).',
+      'A pass or targetMet does not complete a task by itself. Completion releases the workspace for a fresh task;',
+      'the old generation, counters, reports and audit remain traceable. If work is unresolved, finish it first.',
+      'action=takeover transfers an unfinished task to another session only after explicit user authorization',
+      '(confirm=true and reason), after checking the remote host for an active evaluation (remote_check), and with',
+      'expected_generation_id from status. It preserves counters, best result and recovery stage. It never reruns an evaluation.',
+    ].join(' '),
+    parameters: {
+      action: { type: 'string', required: true, enum: ['status', 'complete', 'takeover'] },
+      confirm: { type: 'boolean', description: 'Must be true for complete or takeover after explicit user confirmation.' },
+      reason: { type: 'string', description: 'Audit reason for completion or takeover authorization.' },
+      expected_generation_id: { type: 'string', description: 'For takeover: generation ID observed in status; rejects if the task changed.' },
+      expected_state_revision: { type: 'number', description: 'For takeover: stateRevision observed in status; only one competing takeover can match it.' },
+      remote_check: { type: 'string', description: 'For takeover: observed evidence that the remote compile/evaluation for this generation is not running. Never supply a guess.' },
+    },
+    output: { schema: { type: 'json' }, render: (_args, value) => render(value) },
+    async execute(args, exec) {
+      const workspace = resolveWorkspace(config.workspace, exec)
+      const path = statePath(workspace)
+      if (args.action === 'status') return JSON.parse(JSON.stringify(inspectTaskOwnership(path, exec)))
+      const release = acquireWorkspace(workspace)
+      try {
+        if (args.action === 'complete') {
+          return JSON.parse(JSON.stringify(completeTask(path, 'task_ownership', exec, { confirm: args.confirm, reason: args.reason })))
+        }
+        if (args.action === 'takeover') {
+          return JSON.parse(JSON.stringify(takeoverTask(path, 'task_ownership', exec, {
+            confirm: args.confirm, reason: args.reason, remote_check: args.remote_check,
+            expected_generation_id: args.expected_generation_id,
+            expected_state_revision: args.expected_state_revision,
+          })))
+        }
+        throw new Error(`Unknown task ownership action: ${String(args.action)}`)
       } finally { release() }
     },
   }))

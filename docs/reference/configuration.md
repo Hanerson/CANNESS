@@ -45,6 +45,8 @@ bundle 配置以 [cordis.patch.yml](../../plugin/cordis.patch.yml) 与各插件�
 
 `submit_spec` 对同名算子默认保留预算。显式传入 `reset: true` 可开始新的预算窗口。`run_evaluation({ force: true })` 跳过包去重，仍受预算约束。
 
+预算跟随任务，而不是工作区。任务只有由原 owner 通过 `task_ownership({ action: "complete", confirm: true })` 显式完成后才释放工作区；之后 `submit_spec` 创建的新任务归新提交者并从零计数，旧 generation 的最终状态、计数、报告和交接审计保留在 `.canness/generations/<generationId>/state.json`。`reset: true` 不能越过仍活跃任务的归属保护。原会话不可用时，按[工具参考](tools.md#任务归属完成与接管)先只读诊断，再在核实远端空闲并取得明确授权后接管同一任务；接管保留原预算，不自动评测。
+
 ## CANNLab 连接服务
 
 `canness-remote` 依赖 dsh 的 `webServer`。其配置包括 `tokenRef`（默认 `CANNLAB_GITCODE_TOKEN`）、`cacheRoot`、`keyDir`、`logPath` 与 `instance`。容量、状态和连接诊断见[安装指南](../guides/setup.md#cannlab)。

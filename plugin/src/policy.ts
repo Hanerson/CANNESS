@@ -28,6 +28,28 @@ export function policyServiceName(workspace?: string): string {
 /** How many recent kernel times the stall detector keeps. */
 const RECENT_LIMIT = 6
 
+/** Lifecycle of the workspace task. Historical states omit this and are active. */
+export type TaskLifecycle = 'active' | 'completed'
+
+export interface TaskCompletion {
+  at: string
+  by: string
+  reason: string
+}
+
+/** Auditable ownership changes. Ordinary submissions are recorded in generation archives. */
+export interface OwnershipAuditEntry {
+  at: string
+  action: 'completed' | 'takeover'
+  generationId: string | null
+  from: string | null
+  to: string | null
+  by: string | null
+  reason: string
+  /** Attestation from the person transferring a task after checking the remote host. */
+  remoteVerification?: string
+}
+
 export interface TaskState {
   generationId: string | null
   spec: OperatorSpec | null
@@ -74,6 +96,13 @@ export interface TaskState {
    * until some session claims it by evaluating.
    */
   ownerSessionId?: string | null
+  /** A different session may claim a fresh task only after the owner explicitly completes this one. */
+  taskStatus?: TaskLifecycle
+  completion?: TaskCompletion | null
+  /** Append-only ownership audit; retained when the same owner starts another generation of the task. */
+  ownershipHistory?: OwnershipAuditEntry[]
+  /** Monotonic revision for ownership transitions; absent in historical state files. */
+  stateRevision?: number
   /**
    * One retry is owed for the newest report.
    *
@@ -141,6 +170,10 @@ export function emptyState(): TaskState {
     recentKernelTimeUs: [],
     targetRelaxedUs: null,
     ownerSessionId: null,
+    taskStatus: 'active',
+    completion: null,
+    ownershipHistory: [],
+    stateRevision: 0,
     pendingSteer: false,
     steerCount: 0,
     lastSteerAt: 0,
